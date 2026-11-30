@@ -9,9 +9,8 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "categories": [
-    "car",
     "energy",
-    "sensor"
+    "vehicles_transport"
   ],
   "issue_tracker": "https://github.com/OneCyrus/ha-addons/issues",
   "requirements": [],
