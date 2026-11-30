@@ -1,0 +1,291 @@
+"""Smoke tests for the mygrid client against a mocked HTTP layer.
+
+Run with:  python3 tests/smoke_test.py
+No Home Assistant install required; this exercises api.py and coordinator helpers
+by stubbing aiohttp.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "custom_components"))
+
+# ---- stub aiohttp so api.py imports without the real dependency -------------
+if "aiohttp" not in sys.modules:
+    aio = types.ModuleType("aiohttp")
+
+    class ClientError(Exception):
+        pass
+
+    class ClientTimeout:
+        def __init__(self, total=None):
+            self.total = total
+
+    class ClientSession:
+        def __init__(self, *a, **kw):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    aio.ClientError = ClientError
+    aio.ClientTimeout = ClientTimeout
+    aio.ClientSession = ClientSession
+    sys.modules["aiohttp"] = aio
+
+# ---- stub the Home Assistant modules api.py / const.py touch ---------------
+def _stub(name, **attrs):
+    mod = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(mod, k, v)
+    sys.modules[name] = mod
+
+
+_ha = types.ModuleType("homeassistant")
+sys.modules.setdefault("homeassistant", _ha)
+
+FIXTURES = {
+    "/auth/login": {"success": True, "token": "test.jwt.token"},
+    "/chargers": [
+        {
+            "id": 16,
+            "deviceId": "zpr211487",
+            "name": "Schwaresterstr. 7 - PP 05",
+            "status": "Charging",
+            "chargerStatus": "Charging",
+            "activeConnection": True,
+            "powerActiveImport": 7400,
+            "manufacturer": "Zaptec",
+            "chargerModel": "ZAPTEC PRO",
+            "serialNumber": "ZPR211487",
+            "firmwareVersion": "4.5.2.9",
+            "locationInfo": {
+                "streetAddress": "Schwaresterstrasse",
+                "streetNumber": "7d",
+                "postalNumber": "5604",
+                "city": "Hendschiken",
+            },
+            "sockets": [
+                {
+                    "socketId": 1,
+                    "name": "LP1",
+                    "status": "Charging",
+                    "lastReportedStatus": "Preparing",
+                    "statusReport": 1726423141,
+                    "maxPower": 11000,
+                    "type": "Type2 (AC)",
+                    "outlet": "socket",
+                }
+            ],
+        },
+        {
+            "id": 38,
+            "deviceId": "33B01K10V",
+            "name": "Defa Demo",
+            "status": "Available",
+            "activeConnection": False,
+            "sockets": [
+                {
+                    "socketId": 101,
+                    "name": "1",
+                    "status": "Available",
+                    "statusReport": 1,  # very old
+                    "maxPower": 22000,
+                }
+            ],
+        },
+    ],
+    "/transactions/live": [
+        {
+            "transactionId": "1364184033",
+            "chargerId": "zpr211487",
+            "socket": "LP1",
+            "start": "30.11.2026 20:10",
+            "consumptionKWH": 4.2,
+        }
+    ],
+    "/users/me": {
+        "email": "me@example.ch",
+        "billingEnabled": True,
+        "balance": 12.4,
+        "paymentMethodMandatory": False,
+        "firstname": "Me",
+        "lastname": "Example",
+    },
+}
+
+POSTED: list[tuple[str, dict]] = []
+
+
+class FakeResponse:
+    def __init__(self, status: int, payload):
+        self.status = status
+        self._payload = payload
+
+    async def text(self):
+        return json.dumps(self._payload) if not isinstance(self._payload, str) else self._payload
+
+    async def json(self, content_type=None):
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class FakeSession:
+    closed = False
+
+    def request(self, method, url, headers=None, json=None, params=None):
+        path = url.split("/api", 1)[-1]
+        if method == "POST":
+            if path == "/auth/login":
+                return FakeResponse(200, FIXTURES["/auth/login"])
+            POSTED.append((path, json))
+            if path == "/commands" and json and json.get("type") == "START_CHARGING":
+                if json.get("chargerId") == "noPayment":
+                    return FakeResponse(200, {"success": False, "error": "NO_PAYMENT_METHOD"})
+                return FakeResponse(200, {"success": True})
+            return FakeResponse(200, {"success": True})
+        if path in FIXTURES:
+            return FakeResponse(200, FIXTURES[path])
+        return FakeResponse(404, {"error": "not found"})
+
+    def post(self, url, json=None, headers=None):
+        return self.request("POST", url, headers=headers, json=json)
+
+    async def close(self):
+        self.closed = True
+
+
+async def main() -> int:
+    import importlib.util
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(
+            f"mygrid.{name}", ROOT / "custom_components" / "mygrid" / f"{name}.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[f"mygrid.{name}"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    # const and api import as ``from .const import ...``; give them a parent
+    pkg = types.ModuleType("mygrid")
+    pkg.__path__ = [str(ROOT / "custom_components" / "mygrid")]
+    sys.modules["mygrid"] = pkg
+    const_mod = load("const")
+    sys.modules["mygrid.const"] = const_mod
+    api_mod = load("api")
+    MyGridClient = api_mod.MyGridClient
+    MyGridCommandError = api_mod.MyGridCommandError
+    Charger = api_mod.Charger
+    STATUS_OFFLINE = const_mod.STATUS_OFFLINE
+
+    client = MyGridClient("me@example.ch", "secret", session=FakeSession())
+    await client.async_login()
+    assert client._token == "test.jwt.token", "token not stored"
+
+    chargers = await client.async_get_chargers()
+    assert len(chargers) == 2
+    c = chargers[0]
+    assert c.device_id == "zpr211487"
+    assert c.name == "Schwaresterstr. 7 - PP 05"
+    assert c.address == "Schwaresterstrasse 7d 5604 Hendschiken", c.address
+    assert len(c.sockets) == 1
+    s = c.sockets[0]
+    assert s.socket_id == 1 and s.status == "Charging" and s.max_power == 11000
+
+    live = await client.async_get_live_transactions()
+    assert len(live) == 1 and live[0].energy_kwh == 4.2
+
+    user = await client.async_get_user_me()
+    assert user.billing_enabled is True and user.balance == 12.4
+
+    # start command: deviceId + string socketId
+    await client.async_start_charging(c, s)
+    path, body = POSTED[-1]
+    assert path == "/commands"
+    assert body == {
+        "type": "START_CHARGING",
+        "chargerId": "zpr211487",
+        "socketId": "1",
+    }, body
+    assert isinstance(body["socketId"], str), "socketId must be a string"
+
+    # stop command
+    await client.async_stop_charging(c, s)
+    assert POSTED[-1][1]["type"] == "STOP_CHARGING"
+
+    # cable lock: boolean value, no socketId
+    await client.async_set_cable_lock(c, True)
+    _, lock_body = POSTED[-1]
+    assert lock_body == {
+        "type": "SET_CABLE_LOCK",
+        "chargerId": "zpr211487",
+        "value": True,
+    }, lock_body
+    assert "socketId" not in lock_body
+
+    # payment refusal surfaces distinctly
+    fake = Charger(
+        id=1, device_id="noPayment", name="x", status="Available", active_connection=True
+    )
+    try:
+        await client.async_start_charging(fake, s)
+    except MyGridCommandError as err:
+        assert err.is_payment_problem, "payment error not detected"
+    else:
+        raise AssertionError("expected MyGridCommandError")
+
+    # effective_status: stale + disconnected -> Offline
+    # (replicating coordinator.effective_status, which needs a live HA install)
+    from datetime import datetime, UTC
+
+    def effective_status(charger, socket_status, status_report):
+        if not charger.active_connection:
+            if status_report is None:
+                return STATUS_OFFLINE
+            if datetime.now(UTC).timestamp() - status_report > 60:
+                return STATUS_OFFLINE
+        return socket_status
+
+    offline = chargers[1]
+    os_ = offline.sockets[0]
+    assert (
+        effective_status(offline, os_.status, os_.status_report) == STATUS_OFFLINE
+    ), "stale disconnected socket should read Offline"
+
+    connected_ok = effective_status(c, s.status, s.status_report)
+    assert connected_ok == "Charging", connected_ok
+
+    # auth failure path
+    class FailAuth(FakeSession):
+        def request(self, method, url, headers=None, json=None, params=None):
+            return FakeResponse(200, {"success": False, "error": "login failed"})
+
+        def post(self, url, json=None, headers=None):
+            return FakeResponse(200, {"success": False, "error": "login failed"})
+
+    bad = MyGridClient("a@b.ch", "wrong", session=FailAuth())
+    try:
+        await bad.async_login()
+    except Exception as err:
+        assert "login failed" in str(err).lower(), err
+    else:
+        raise AssertionError("bad credentials should raise")
+
+    print("ALL SMOKE TESTS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

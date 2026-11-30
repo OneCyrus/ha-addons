@@ -1,0 +1,62 @@
+name: mygrid integration
+
+on:
+  push:
+    paths:
+      - "custom_components/mygrid/**"
+      - "tests/**"
+      - "hacs.json"
+      - ".github/workflows/mygrid.yml"
+  pull_request:
+    paths:
+      - "custom_components/mygrid/**"
+      - "tests/**"
+      - "hacs.json"
+      - ".github/workflows/mygrid.yml"
+
+jobs:
+  lint:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff
+
+      - name: Ruff
+        run: ruff check custom_components/mygrid
+
+      - name: Validate JSON
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          bad = []
+          for f in list(pathlib.Path("custom_components/mygrid").rglob("*.json")) + [pathlib.Path("hacs.json")]:
+              try:
+                  json.loads(f.read_text())
+              except Exception as exc:
+                  bad.append(f"{f}: {exc}")
+          if bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          print("All JSON valid")
+          PY
+
+      - name: Smoke tests
+        run: python tests/smoke_test.py
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # The repo also contains add-ons, so the brand/topics checks are noisy.
+          ignore: brands
