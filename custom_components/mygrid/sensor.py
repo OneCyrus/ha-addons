@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import Charger, Socket
-from .const import DOMAIN
 from .coordinator import MyGridCoordinator, effective_status
 from .entity import MyGridChargerEntity, MyGridSocketEntity
 
@@ -29,7 +28,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create a sensor per socket, plus charger-level sensors."""
-    coordinator: MyGridCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     entities: list[SensorEntity] = []
 
     for charger in (coordinator.data.chargers if coordinator.data else []):
@@ -113,6 +112,7 @@ class MyGridSocketStateSensor(MyGridSocketEntity, SensorEntity):
         if socket is None:
             return {}
         return {
+            **super().extra_state_attributes,
             "raw_status": socket.status,
             "last_reported_status": socket.last_reported_status,
             "status_report": socket.status_report,
@@ -154,6 +154,7 @@ class MyGridSessionEnergySensor(MyGridSocketEntity, SensorEntity):
         if live is None:
             return {}
         return {
+            **super().extra_state_attributes,
             "transaction_id": live.transaction_id,
             "session_start": live.start,
         }

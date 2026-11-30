@@ -77,6 +77,15 @@ class MyGridSocketEntity(MyGridChargerEntity):
         return None
 
     @property
-    def name(self) -> str:
-        """Qualify by socket name so multi-socket chargers stay readable."""
-        return self._socket_name or f"Socket {self._socket_id}"
+    def name(self) -> str | None:
+        """Do not override name.
+
+        Home Assistant composes the entity name from the device name plus the
+        translation key. Overriding it fights that and produces names like
+        "Garage LP1 LP1". The socket label is exposed as an attribute instead.
+        """
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        return {"socket": self._socket_name, "socket_id": self._socket_id}

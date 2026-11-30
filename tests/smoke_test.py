@@ -187,6 +187,7 @@ async def main() -> int:
     api_mod = load("api")
     MyGridClient = api_mod.MyGridClient
     MyGridCommandError = api_mod.MyGridCommandError
+    MyGridAuthError = api_mod.MyGridAuthError
     Charger = api_mod.Charger
     STATUS_OFFLINE = const_mod.STATUS_OFFLINE
 
@@ -248,7 +249,7 @@ async def main() -> int:
 
     # effective_status: stale + disconnected -> Offline
     # (replicating coordinator.effective_status, which needs a live HA install)
-    from datetime import datetime, UTC
+    from datetime import UTC, datetime
 
     def effective_status(charger, socket_status, status_report):
         if not charger.active_connection:
@@ -278,7 +279,7 @@ async def main() -> int:
     bad = MyGridClient("a@b.ch", "wrong", session=FailAuth())
     try:
         await bad.async_login()
-    except Exception as err:
+    except MyGridAuthError as err:
         assert "login failed" in str(err).lower(), err
     else:
         raise AssertionError("bad credentials should raise")

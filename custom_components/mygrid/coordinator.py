@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -26,6 +27,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Modern HA pattern: the config entry carries the coordinator as runtime_data,
+# so platforms get a typed entry instead of digging through hass.data.
+type MyGridConfigEntry = ConfigEntry[MyGridCoordinator]
 
 
 @dataclass(slots=True)
@@ -72,12 +77,15 @@ def effective_status(charger: Charger, socket_status: str, status_report: int | 
 class MyGridCoordinator(DataUpdateCoordinator[MyGridData]):
     """Polls chargers, live sessions and account state."""
 
-    config_entry: object
+    config_entry: MyGridConfigEntry
 
-    def __init__(self, hass: HomeAssistant, client: MyGridClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: MyGridConfigEntry, client: MyGridClient
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=DEFAULT_SCAN_INTERVAL,
         )

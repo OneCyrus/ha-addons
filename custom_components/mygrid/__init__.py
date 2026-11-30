@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .api import MyGridAuthError, MyGridClient, MyGridConnectionError
-from .const import DOMAIN
-from .coordinator import MyGridCoordinator
+from .coordinator import MyGridConfigEntry, MyGridCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,7 +21,7 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bool:
     """Set up mygrid from a config entry."""
     client = MyGridClient(
         email=entry.data[CONF_EMAIL],
@@ -38,24 +36,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except MyGridConnectionError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    coordinator = MyGridCoordinator(hass, client)
+    coordinator = MyGridCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    # runtime_data is the modern replacement for hass.data[DOMAIN][entry_id].
+    entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        coordinator: MyGridCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await coordinator.client.async_close()
+        await entry.runtime_data.client.async_close()
     return unload_ok
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_reload_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> None:
     """Reload the config entry when options change."""
     await hass.config_entries.async_reload(entry.entry_id)

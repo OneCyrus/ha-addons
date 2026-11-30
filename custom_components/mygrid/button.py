@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import Charger, MyGridCommandError, Socket
-from .const import DOMAIN, STARTABLE_STATES, STOPPABLE_STATES
+from .const import STARTABLE_STATES, STOPPABLE_STATES
 from .coordinator import MyGridCoordinator, effective_status
 from .entity import MyGridSocketEntity
 
@@ -20,7 +20,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create start/stop buttons per socket."""
-    coordinator: MyGridCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     entities: list[ButtonEntity] = []
 
     for charger in (coordinator.data.chargers if coordinator.data else []):

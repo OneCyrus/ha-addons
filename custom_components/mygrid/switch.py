@@ -11,7 +11,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import Charger, MyGridCommandError
-from .const import DOMAIN
 from .coordinator import MyGridCoordinator
 from .entity import MyGridChargerEntity
 
@@ -24,7 +23,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create a cable lock switch per charger."""
-    coordinator: MyGridCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     async_add_entities(
         [
             MyGridCableLockSwitch(coordinator, charger)

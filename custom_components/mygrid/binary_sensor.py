@@ -12,7 +12,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import Charger, Socket
 from .const import (
-    DOMAIN,
     STATUS_CHARGING,
     STATUS_PREPARING,
     STATUS_SUSPENDED_CAR,
@@ -40,7 +39,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Create one binary sensor per socket."""
-    coordinator: MyGridCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     entities: list[BinarySensorEntity] = []
 
     for charger in (coordinator.data.chargers if coordinator.data else []):
