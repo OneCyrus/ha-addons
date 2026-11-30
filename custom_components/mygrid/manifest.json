@@ -1,11 +1,18 @@
 {
   "domain": "mygrid",
   "name": "mygrid",
-  "codeowners": ["@OneCyrus"],
+  "codeowners": [
+    "@OneCyrus"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/OneCyrus/ha-addons/blob/main/custom_components/mygrid/README.md",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "categories": [
+    "car",
+    "energy",
+    "sensor"
+  ],
   "issue_tracker": "https://github.com/OneCyrus/ha-addons/issues",
   "requirements": [],
   "version": "0.1.0"
