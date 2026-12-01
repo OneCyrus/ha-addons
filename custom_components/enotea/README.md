@@ -1,6 +1,6 @@
-# mygrid — Home Assistant integration
+# Enotea — Home Assistant integration
 
-Unofficial Home Assistant integration for **mygrid / Enotea** EV charging
+Unofficial Home Assistant integration for **Enotea / mygrid** EV charging
 (`backoffice.mygrid.services`).
 
 Poll through the official app API with your own account — no partner key, no
@@ -17,6 +17,8 @@ Per charging station (`device`), and per socket:
 | `sensor.*_session_energy` | energy | kWh delivered by the running session. `unknown` when idle. |
 | `sensor.*_power` | power | Live draw in kW (from `powerActiveImport`, reported in watts). |
 | `sensor.*_max_power` | power | Rated socket capacity. |
+| `sensor.*_price_per_kwh` | monetary | Current energy price incl. VAT. Attributes carry the session fee, validity window, and the full price-element breakdown. |
+| `sensor.*_total_energy` | energy | Lifetime kWh summed from session history. Refreshed every 6 h. |
 | `binary_sensor.*_charging` | battery charging | On while the socket is actively charging. |
 | `binary_sensor.*_cable_connected` | plug | On while a vehicle is connected. |
 | `button.*_start_charging` | button | Only available when the socket is startable. |
@@ -29,13 +31,13 @@ Per charging station (`device`), and per socket:
 
 1. HACS → Integrations → ⋮ → **Custom repositories**
 2. Add `https://github.com/OneCyrus/ha-addons` with category **Integration**
-3. Install **mygrid**, restart Home Assistant
-4. Settings → Devices & Services → **Add Integration** → search *mygrid*
-5. Enter the email and password you use in the mygrid / Enotea app
+3. Install **Enotea**, restart Home Assistant
+4. Settings → Devices & Services → **Add Integration** → search *Enotea*
+5. Enter the email and password you use in the Enotea / mygrid app
 
 ### Manual
 
-Copy `custom_components/mygrid` into your Home Assistant `config/custom_components/`
+Copy `custom_components/enotea` into your Home Assistant `config/custom_components/`
 directory and restart.
 
 ## State machine
@@ -73,14 +75,14 @@ If the account has no payment method, the server rejects a start with
 `NO_PAYMENT_METHOD` **even when the socket reads `Available`**. The integration
 surfaces that as a specific message rather than a generic failure:
 
-> mygrid refused the command: no payment method on the account. Add a card in the
-> mygrid app first.
+> Enotea refused the command: no payment method on the account. Add a card in the
+> Enotea app first.
 
 ## Caveats
 
 - **Polling**: every 30 s by default. The app itself uses 10–15 s; this is a shared
   production API, so be considerate. Adjust `update_interval` in
-  `custom_components/mygrid/const.py` if you need it tighter (minimum 15 s).
+  `custom_components/enotea/const.py` if you need it tighter (minimum 15 s).
 - **Cable lock has no read endpoint.** The switch tracks what it last wrote and
   restores across restarts, but it will not notice a lock set from the mobile app.
 - **Commands take up to 15 s** to be reflected in state. That is the app's own

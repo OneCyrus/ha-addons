@@ -18,8 +18,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import Charger, Socket
-from .coordinator import MyGridCoordinator, effective_status
-from .entity import MyGridChargerEntity, MyGridSocketEntity
+from .coordinator import EnoteaCoordinator, effective_status
+from .entity import EnoteaChargerEntity, EnoteaSocketEntity
 
 
 async def async_setup_entry(
@@ -32,25 +32,27 @@ async def async_setup_entry(
     entities: list[SensorEntity] = []
 
     for charger in (coordinator.data.chargers if coordinator.data else []):
-        entities.append(MyGridChargerStatusSensor(coordinator, charger))
+        entities.append(EnoteaChargerStatusSensor(coordinator, charger))
+        entities.append(EnoteaPriceSensor(coordinator, charger))
+        entities.append(EnoteaLifetimeEnergySensor(coordinator, charger))
         if charger.power_active_import is not None:
-            entities.append(MyGridPowerSensor(coordinator, charger))
+            entities.append(EnoteaPowerSensor(coordinator, charger))
         for socket in charger.sockets:
-            entities.append(MyGridSocketStateSensor(coordinator, charger, socket))
-            entities.append(MyGridSessionEnergySensor(coordinator, charger, socket))
+            entities.append(EnoteaSocketStateSensor(coordinator, charger, socket))
+            entities.append(EnoteaSessionEnergySensor(coordinator, charger, socket))
             if socket.max_power:
-                entities.append(MyGridMaxPowerSensor(coordinator, charger, socket))
+                entities.append(EnoteaMaxPowerSensor(coordinator, charger, socket))
 
     async_add_entities(entities)
 
 
-class MyGridChargerStatusSensor(MyGridChargerEntity, SensorEntity):
+class EnoteaChargerStatusSensor(EnoteaChargerEntity, SensorEntity):
     """Rollup status of the charger as reported by the API."""
 
     _attr_translation_key = "charger_status"
     _attr_device_class = SensorDeviceClass.ENUM
 
-    def __init__(self, coordinator: MyGridCoordinator, charger: Charger) -> None:
+    def __init__(self, coordinator: EnoteaCoordinator, charger: Charger) -> None:
         super().__init__(coordinator, charger)
         self._attr_unique_id = f"{charger.device_id}_charger_status"
         self._attr_options = [
@@ -74,7 +76,7 @@ class MyGridChargerStatusSensor(MyGridChargerEntity, SensorEntity):
         return charger.status
 
 
-class MyGridSocketStateSensor(MyGridSocketEntity, SensorEntity):
+class EnoteaSocketStateSensor(EnoteaSocketEntity, SensorEntity):
     """Authoritative per-socket state."""
 
     _attr_translation_key = "socket_state"
@@ -93,7 +95,7 @@ class MyGridSocketStateSensor(MyGridSocketEntity, SensorEntity):
     ]
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_state"
@@ -121,7 +123,7 @@ class MyGridSocketStateSensor(MyGridSocketEntity, SensorEntity):
         }
 
 
-class MyGridSessionEnergySensor(MyGridSocketEntity, SensorEntity):
+class EnoteaSessionEnergySensor(EnoteaSocketEntity, SensorEntity):
     """Energy delivered by the running session on this socket."""
 
     _attr_translation_key = "session_energy"
@@ -130,10 +132,11 @@ class MyGridSessionEnergySensor(MyGridSocketEntity, SensorEntity):
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_session_energy"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     @property
     def native_value(self) -> float | None:
@@ -160,7 +163,7 @@ class MyGridSessionEnergySensor(MyGridSocketEntity, SensorEntity):
         }
 
 
-class MyGridPowerSensor(MyGridChargerEntity, SensorEntity):
+class EnoteaPowerSensor(EnoteaChargerEntity, SensorEntity):
     """Current power draw of the charger."""
 
     _attr_translation_key = "power"
@@ -168,7 +171,7 @@ class MyGridPowerSensor(MyGridChargerEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, coordinator: MyGridCoordinator, charger: Charger) -> None:
+    def __init__(self, coordinator: EnoteaCoordinator, charger: Charger) -> None:
         super().__init__(coordinator, charger)
         self._attr_unique_id = f"{charger.device_id}_power"
 
@@ -181,7 +184,7 @@ class MyGridPowerSensor(MyGridChargerEntity, SensorEntity):
         return round(float(charger.power_active_import) / 1000.0, 2)
 
 
-class MyGridMaxPowerSensor(MyGridSocketEntity, SensorEntity):
+class EnoteaMaxPowerSensor(EnoteaSocketEntity, SensorEntity):
     """Rated maximum power of the socket."""
 
     _attr_translation_key = "max_power"
@@ -189,10 +192,11 @@ class MyGridMaxPowerSensor(MyGridSocketEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_max_power"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     @property
     def native_value(self) -> float | None:
@@ -200,3 +204,68 @@ class MyGridMaxPowerSensor(MyGridSocketEntity, SensorEntity):
         if socket is None or not socket.max_power:
             return None
         return round(float(socket.max_power) / 1000.0, 1)
+
+
+class EnoteaPriceSensor(EnoteaChargerEntity, SensorEntity):
+    """Current energy price for this charger, per kWh including VAT."""
+
+    _attr_translation_key = "price_per_kwh"
+    _attr_icon = "mdi:currency-chf"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: EnoteaCoordinator, charger: Charger) -> None:
+        super().__init__(coordinator, charger)
+        self._attr_unique_id = f"{charger.device_id}_price_per_kwh"
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        tariff = self.coordinator.data.tariff(self._device_id)
+        currency = (tariff.currency if tariff else None) or "CHF"
+        return f"{currency}/kWh"
+
+    @property
+    def native_value(self) -> float | None:
+        tariff = self.coordinator.data.tariff(self._device_id)
+        if tariff is None:
+            return None
+        return tariff.energy_price_per_kwh
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        tariff = self.coordinator.data.tariff(self._device_id)
+        if tariff is None:
+            return {}
+        return {
+            "session_fee": tariff.session_fee,
+            "valid_from": tariff.valid_from,
+            "valid_to": tariff.valid_to,
+            "is_upcoming": tariff.is_upcoming,
+            "price_elements": [
+                {
+                    "type": el.type,
+                    "price": el.price,
+                    "unit": el.price_unit,
+                    "tax_percent": el.tax,
+                }
+                for el in tariff.price_elements
+            ],
+        }
+
+
+class EnoteaLifetimeEnergySensor(EnoteaChargerEntity, SensorEntity):
+    """Total energy charged through this charger, from session history."""
+
+    _attr_translation_key = "lifetime_energy"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_icon = "mdi:counter"
+
+    def __init__(self, coordinator: EnoteaCoordinator, charger: Charger) -> None:
+        super().__init__(coordinator, charger)
+        self._attr_unique_id = f"{charger.device_id}_lifetime_energy"
+
+    @property
+    def native_value(self) -> float | None:
+        value = self.coordinator.data.lifetime_energy(self._device_id)
+        return round(value, 3) if value is not None else None

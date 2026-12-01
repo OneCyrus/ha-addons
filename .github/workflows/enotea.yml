@@ -3,13 +3,13 @@ name: mygrid integration
 on:
   push:
     paths:
-      - "custom_components/mygrid/**"
+      - "custom_components/enotea/**"
       - "tests/**"
       - "hacs.json"
       - ".github/workflows/mygrid.yml"
   pull_request:
     paths:
-      - "custom_components/mygrid/**"
+      - "custom_components/enotea/**"
       - "tests/**"
       - "hacs.json"
       - ".github/workflows/mygrid.yml"
@@ -29,14 +29,14 @@ jobs:
         run: pip install ruff
 
       - name: Ruff
-        run: ruff check custom_components/mygrid tests
+        run: ruff check custom_components/enotea tests
 
       - name: Validate JSON
         run: |
           python - <<'PY'
           import json, pathlib, sys
           bad = []
-          files = list(pathlib.Path("custom_components/mygrid").rglob("*.json"))
+          files = list(pathlib.Path("custom_components/enotea").rglob("*.json"))
           files.append(pathlib.Path("hacs.json"))
           for f in files:
               try:
@@ -53,7 +53,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, pathlib, sys
-          base = pathlib.Path("custom_components/mygrid")
+          base = pathlib.Path("custom_components/enotea")
           a = json.loads((base / "strings.json").read_text())
           b = json.loads((base / "translations" / "en.json").read_text())
           if a != b:

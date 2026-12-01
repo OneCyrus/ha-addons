@@ -17,8 +17,8 @@ from .const import (
     STATUS_SUSPENDED_CAR,
     STATUS_SUSPENDED_CHARGER,
 )
-from .coordinator import MyGridCoordinator, effective_status
-from .entity import MyGridSocketEntity
+from .coordinator import EnoteaCoordinator, effective_status
+from .entity import EnoteaSocketEntity
 
 # A car is considered plugged in from the moment the socket leaves Available
 # until it finishes.
@@ -44,23 +44,24 @@ async def async_setup_entry(
 
     for charger in (coordinator.data.chargers if coordinator.data else []):
         for socket in charger.sockets:
-            entities.append(MyGridChargingBinarySensor(coordinator, charger, socket))
-            entities.append(MyGridPluggedBinarySensor(coordinator, charger, socket))
+            entities.append(EnoteaChargingBinarySensor(coordinator, charger, socket))
+            entities.append(EnoteaPluggedBinarySensor(coordinator, charger, socket))
 
     async_add_entities(entities)
 
 
-class MyGridChargingBinarySensor(MyGridSocketEntity, BinarySensorEntity):
+class EnoteaChargingBinarySensor(EnoteaSocketEntity, BinarySensorEntity):
     """On while the socket is actively charging."""
 
     _attr_translation_key = "charging"
     _attr_device_class = BinarySensorDeviceClass.BATTERY_CHARGING
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_charging"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     @property
     def is_on(self) -> bool | None:
@@ -74,17 +75,18 @@ class MyGridChargingBinarySensor(MyGridSocketEntity, BinarySensorEntity):
         )
 
 
-class MyGridPluggedBinarySensor(MyGridSocketEntity, BinarySensorEntity):
+class EnoteaPluggedBinarySensor(EnoteaSocketEntity, BinarySensorEntity):
     """On while a vehicle is connected to the socket."""
 
     _attr_translation_key = "plugged"
     _attr_device_class = BinarySensorDeviceClass.PLUG
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_plugged"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     @property
     def is_on(self) -> bool | None:

@@ -10,9 +10,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import Charger, MyGridCommandError
-from .coordinator import MyGridCoordinator
-from .entity import MyGridChargerEntity
+from .api import Charger, EnoteaCommandError
+from .coordinator import EnoteaCoordinator
+from .entity import EnoteaChargerEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,13 +26,13 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         [
-            MyGridCableLockSwitch(coordinator, charger)
+            EnoteaCableLockSwitch(coordinator, charger)
             for charger in (coordinator.data.chargers if coordinator.data else [])
         ]
     )
 
 
-class MyGridCableLockSwitch(MyGridChargerEntity, SwitchEntity):
+class EnoteaCableLockSwitch(EnoteaChargerEntity, SwitchEntity):
     """Lock the charging cable to the charger.
 
     Note: the API has no read endpoint for this setting. The switch optimistically
@@ -43,7 +43,7 @@ class MyGridCableLockSwitch(MyGridChargerEntity, SwitchEntity):
     _attr_translation_key = "cable_lock"
     _attr_icon = "mdi:lock"
 
-    def __init__(self, coordinator: MyGridCoordinator, charger: Charger) -> None:
+    def __init__(self, coordinator: EnoteaCoordinator, charger: Charger) -> None:
         super().__init__(coordinator, charger)
         self._attr_unique_id = f"{charger.device_id}_cable_lock"
         self._attr_is_on = False
@@ -60,7 +60,7 @@ class MyGridCableLockSwitch(MyGridChargerEntity, SwitchEntity):
             raise HomeAssistantError("Charger is unavailable")
         try:
             await self.coordinator.client.async_set_cable_lock(charger, value)
-        except MyGridCommandError as err:
-            raise HomeAssistantError(f"mygrid refused the command: {err}") from err
+        except EnoteaCommandError as err:
+            raise HomeAssistantError(f"enotea refused the command: {err}") from err
         self._attr_is_on = value
         self.async_write_ha_state()

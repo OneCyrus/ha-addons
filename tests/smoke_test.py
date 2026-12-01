@@ -1,4 +1,4 @@
-"""Smoke tests for the mygrid client against a mocked HTTP layer.
+"""Smoke tests for the enotea client against a mocked HTTP layer.
 
 Run with:  python3 tests/smoke_test.py
 No Home Assistant install required; this exercises api.py and coordinator helpers
@@ -110,6 +110,26 @@ FIXTURES = {
             "consumptionKWH": 4.2,
         }
     ],
+    "/chargers/16/tariff": {
+        "currentPrice": 0.52,
+        "currency": "CHF",
+        "upcoming": {
+            "tariffs": {
+                "currency": "CHF",
+                "priceElements": [
+                    {"type": "Energy", "price": 0.48, "priceUnit": "/kWh", "tax": 8.1},
+                    {"type": "Session", "price": 1.5, "priceUnit": "/Session", "tax": 8.1},
+                ],
+            },
+            "validFrom": "01.01.2027",
+            "validTo": "31.12.2027",
+        },
+    },
+    "/transactions/history": [
+        {"transactionId": "1", "chargerId": "zpr211487", "consumptionKWH": 10.5, "costNet": 5.4, "currency": "CHF", "start": "01.11.2026 10:00"},
+        {"transactionId": "2", "chargerId": "zpr211487", "consumptionKWH": 4.5, "costNet": 2.3, "currency": "CHF", "start": "02.11.2026 10:00"},
+        {"transactionId": "3", "chargerId": "33B01K10V", "consumptionKWH": 3.0, "costNet": 1.5, "currency": "CHF", "start": "03.11.2026 10:00"},
+    ],
     "/users/me": {
         "email": "me@example.ch",
         "billingEnabled": True,
@@ -171,27 +191,27 @@ async def main() -> int:
 
     def load(name):
         spec = importlib.util.spec_from_file_location(
-            f"mygrid.{name}", ROOT / "custom_components" / "mygrid" / f"{name}.py"
+            f"enotea.{name}", ROOT / "custom_components" / "enotea" / f"{name}.py"
         )
         mod = importlib.util.module_from_spec(spec)
-        sys.modules[f"mygrid.{name}"] = mod
+        sys.modules[f"enotea.{name}"] = mod
         spec.loader.exec_module(mod)
         return mod
 
     # const and api import as ``from .const import ...``; give them a parent
-    pkg = types.ModuleType("mygrid")
-    pkg.__path__ = [str(ROOT / "custom_components" / "mygrid")]
-    sys.modules["mygrid"] = pkg
+    pkg = types.ModuleType("enotea")
+    pkg.__path__ = [str(ROOT / "custom_components" / "enotea")]
+    sys.modules["enotea"] = pkg
     const_mod = load("const")
-    sys.modules["mygrid.const"] = const_mod
+    sys.modules["enotea.const"] = const_mod
     api_mod = load("api")
-    MyGridClient = api_mod.MyGridClient
-    MyGridCommandError = api_mod.MyGridCommandError
-    MyGridAuthError = api_mod.MyGridAuthError
+    EnoteaClient = api_mod.EnoteaClient
+    EnoteaCommandError = api_mod.EnoteaCommandError
+    EnoteaAuthError = api_mod.EnoteaAuthError
     Charger = api_mod.Charger
     STATUS_OFFLINE = const_mod.STATUS_OFFLINE
 
-    client = MyGridClient("me@example.ch", "secret", session=FakeSession())
+    client = EnoteaClient("me@example.ch", "secret", session=FakeSession())
     await client.async_login()
     assert client._token == "test.jwt.token", "token not stored"
 
@@ -210,6 +230,26 @@ async def main() -> int:
 
     user = await client.async_get_user_me()
     assert user.billing_enabled is True and user.balance == 12.4
+
+    # tariff: reads upcoming.tariffs.priceElements, applies tax
+    tariff = await client.async_get_charger_tariff(16)
+    assert tariff is not None
+    assert tariff.is_upcoming is True
+    assert len(tariff.price_elements) == 2
+    # 0.48 * 1.081 = 0.51888 -> 0.5189
+    assert tariff.energy_price_per_kwh == 0.5189, tariff.energy_price_per_kwh
+    assert tariff.session_fee == 1.6215, tariff.session_fee
+    assert tariff.currency == "CHF"
+    assert tariff.valid_from == "01.01.2027"
+
+    # history: totals per charger
+    hist = await client.async_get_transaction_history()
+    assert len(hist) == 3, len(hist)
+    totals = {}
+    for tx in hist:
+        totals[tx.charger_id] = totals.get(tx.charger_id, 0.0) + (tx.energy_kwh or 0)
+    assert totals["zpr211487"] == 15.0, totals
+    assert totals["33B01K10V"] == 3.0, totals
 
     # start command: deviceId + string socketId
     await client.async_start_charging(c, s)
@@ -242,10 +282,10 @@ async def main() -> int:
     )
     try:
         await client.async_start_charging(fake, s)
-    except MyGridCommandError as err:
+    except EnoteaCommandError as err:
         assert err.is_payment_problem, "payment error not detected"
     else:
-        raise AssertionError("expected MyGridCommandError")
+        raise AssertionError("expected EnoteaCommandError")
 
     # effective_status: stale + disconnected -> Offline
     # (replicating coordinator.effective_status, which needs a live HA install)
@@ -276,10 +316,10 @@ async def main() -> int:
         def post(self, url, json=None, headers=None):
             return FakeResponse(200, {"success": False, "error": "login failed"})
 
-    bad = MyGridClient("a@b.ch", "wrong", session=FailAuth())
+    bad = EnoteaClient("a@b.ch", "wrong", session=FailAuth())
     try:
         await bad.async_login()
-    except MyGridAuthError as err:
+    except EnoteaAuthError as err:
         assert "login failed" in str(err).lower(), err
     else:
         raise AssertionError("bad credentials should raise")

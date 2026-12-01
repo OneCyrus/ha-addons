@@ -1,4 +1,4 @@
-"""The mygrid / Enotea integration."""
+"""The enotea / Enotea integration."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .api import MyGridAuthError, MyGridClient, MyGridConnectionError
-from .coordinator import MyGridConfigEntry, MyGridCoordinator
+from .api import EnoteaAuthError, EnoteaClient, EnoteaConnectionError
+from .coordinator import EnoteaConfigEntry, EnoteaCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,9 +21,9 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bool:
-    """Set up mygrid from a config entry."""
-    client = MyGridClient(
+async def async_setup_entry(hass: HomeAssistant, entry: EnoteaConfigEntry) -> bool:
+    """Set up enotea from a config entry."""
+    client = EnoteaClient(
         email=entry.data[CONF_EMAIL],
         password=entry.data[CONF_PASSWORD],
         base_url=entry.data.get("base_url"),
@@ -31,12 +31,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bo
 
     try:
         await client.async_login()
-    except MyGridAuthError as err:
+    except EnoteaAuthError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
-    except MyGridConnectionError as err:
+    except EnoteaConnectionError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    coordinator = MyGridCoordinator(hass, entry, client)
+    coordinator = EnoteaCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
 
     # runtime_data is the modern replacement for hass.data[DOMAIN][entry_id].
@@ -47,13 +47,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bo
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: EnoteaConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.client.async_close()
     return unload_ok
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: MyGridConfigEntry) -> None:
+async def async_reload_entry(hass: HomeAssistant, entry: EnoteaConfigEntry) -> None:
     """Reload the config entry when options change."""
     await hass.config_entries.async_reload(entry.entry_id)
