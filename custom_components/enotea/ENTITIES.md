@@ -48,6 +48,8 @@ produces `3 + 3N` entities, and there is one cable-lock switch per charger.
 | `<name> Cable lock` | switch | — | — |
 | `<name> Power` | sensor | `power` | kW |
 | `<name> Price per kWh` | sensor | — | CHF/kWh |
+| `<name> Upcoming price per kWh` | sensor | — | CHF/kWh |
+| `<name> Upcoming tariff valid from` | sensor | `date` | — |
 | `<name> Total energy` | sensor | `energy` | kWh |
 
 `Power` only appears when the API reports `powerActiveImport`. It converts watts to
@@ -63,9 +65,15 @@ kW.
 | `upcoming_valid_from` / `upcoming_valid_to` | when that one starts and ends |
 | `price_elements` | raw breakdown: `type`, `price`, `unit`, `tax_percent` |
 
-The upcoming fields are separate on purpose. The API returns two tariffs at once
-(current and next); the sensor reports the current one, because a rate that does
-not apply until next January must not drive today's cost calculation.
+The API returns two tariffs at once (current and next), so they are separate
+sensors. A rate that does not apply until next January must not drive today's cost
+calculation, and keeping them apart means the upcoming one can still be graphed and
+triggered on.
+
+`Upcoming price per kWh` is `unknown` when the server announces no successor tariff.
+`Upcoming tariff valid from` parses the API's `DD.MM.YYYY` string into a real date,
+so it works in automations and on timelines. Attributes on that sensor: `valid_to`
+and `upcoming_price_per_kwh`.
 
 `Total energy` sums `consumptionKWH` across the charger's session history. It is a
 `total_increasing` counter suitable for the Energy dashboard. Because it needs a

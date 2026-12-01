@@ -41,6 +41,12 @@
       },
       "lifetime_energy": {
         "name": "Total energy"
+      },
+      "upcoming_price_per_kwh": {
+        "name": "Upcoming price per kWh"
+      },
+      "upcoming_valid_from": {
+        "name": "Upcoming tariff valid from"
       }
     },
     "binary_sensor": {

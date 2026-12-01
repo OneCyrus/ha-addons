@@ -250,6 +250,25 @@ async def main() -> int:
     assert tariff.upcoming_valid_from == "01.01.2027"
     assert tariff.upcoming_valid_to == "31.12.2027"
 
+    # the date sensor must turn that into a real date
+    # sensor.py needs the HA sensor/binary stubs; test the helper directly
+    from datetime import date as _date
+
+    _src = (ROOT / "custom_components" / "enotea" / "sensor.py").read_text()
+    _fn = _src[_src.index("def _parse_api_date"):]
+    _fn = _fn[:_fn.index("\n\n\n")]
+    _ns: dict = {"datetime": __import__("datetime").datetime, "date": _date,
+                 "_API_DATE_FORMATS": ("%d.%m.%Y", "%Y-%m-%d", "%d.%m.%y")}
+    exec(_fn, _ns)  # noqa: S102 - test-only, our own source
+    _parse_api_date = _ns["_parse_api_date"]
+
+    assert _parse_api_date("01.01.2027") == _date(2027, 1, 1)
+    assert _parse_api_date("2027-01-01") == _date(2027, 1, 1)
+    assert _parse_api_date(None) is None
+    assert _parse_api_date("") is None
+    assert _parse_api_date("not a date") is None
+    assert _parse_api_date(" 31.12.2027 ") == _date(2027, 12, 31)
+
     # history: totals per charger
     hist = await client.async_get_transaction_history()
     assert len(hist) == 3, len(hist)

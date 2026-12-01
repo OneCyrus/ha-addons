@@ -77,7 +77,12 @@ _stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
 _stub("homeassistant.exceptions", HomeAssistantError=type("HomeAssistantError", (Exception,), {}))
 
 _enum_members = _enum(
-    ENUM="enum", POWER="power", ENERGY="energy", BATTERY_CHARGING="battery_charging", PLUG="plug"
+    ENUM="enum",
+    POWER="power",
+    ENERGY="energy",
+    BATTERY_CHARGING="battery_charging",
+    PLUG="plug",
+    DATE="date",
 )
 _stub("homeassistant.components")
 _stub(
