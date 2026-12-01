@@ -192,6 +192,25 @@ class FakeSession:
         self.closed = True
 
 
+def check_base_url() -> None:
+    """The API host must never be rewritten by a rename.
+
+    A blind mygrid->enotea rename once produced "backoffice.enotea.services",
+    which does not exist, and the integration failed with cannot_connect at
+    setup. Pin the host explicitly.
+    """
+    src = (ROOT / "custom_components" / "enotea" / "const.py").read_text()
+    ns: dict = {}
+    for line in src.splitlines():
+        if line.startswith("DEFAULT_BASE_URL"):
+            exec(line, ns)  # noqa: S102 - test-only, our own constant
+            break
+    url = ns.get("DEFAULT_BASE_URL")
+    assert url is not None, "DEFAULT_BASE_URL not found"
+    assert url == "https://backoffice.mygrid.services/api", url
+    assert "enotea.services" not in url, f"renamed host leaked into the URL: {url}"
+
+
 async def main() -> int:
     import importlib.util
 
@@ -350,6 +369,8 @@ async def main() -> int:
         assert "login failed" in str(err).lower(), err
     else:
         raise AssertionError("bad credentials should raise")
+
+    check_base_url()
 
     print("ALL SMOKE TESTS PASSED")
     return 0
