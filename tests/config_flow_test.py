@@ -76,32 +76,32 @@ if "aiohttp" not in sys.modules:
     aio.ClientSession = lambda **kw: None
 
 # a package for relative imports
-pkg = types.ModuleType("mygrid")
-pkg.__path__ = [str(ROOT / "custom_components" / "mygrid")]
-sys.modules["mygrid"] = pkg
+pkg = types.ModuleType("enotea")
+pkg.__path__ = [str(ROOT / "custom_components" / "enotea")]
+sys.modules["enotea"] = pkg
 
 
 def _load(name):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        f"mygrid.{name}", ROOT / "custom_components" / "mygrid" / f"{name}.py"
+        f"enotea.{name}", ROOT / "custom_components" / "enotea" / f"{name}.py"
     )
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[f"mygrid.{name}"] = mod
+    sys.modules[f"enotea.{name}"] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
 const_mod = _load("const")
-sys.modules["mygrid.const"] = const_mod
+sys.modules["enotea.const"] = const_mod
 api_mod = _load("api")
-sys.modules["mygrid.api"] = api_mod
+sys.modules["enotea.api"] = api_mod
 flow_mod = _load("config_flow")
 
 
 async def main() -> int:
-    Flow = flow_mod.MyGridConfigFlow
+    Flow = flow_mod.EnoteaConfigFlow
 
     # 1. no input yet -> shows the form
     flow = Flow()
@@ -112,11 +112,11 @@ async def main() -> int:
 
     # 2. bad credentials -> form again with invalid_auth
     async def deny(self):
-        raise api_mod.MyGridAuthError("login failed")
+        raise api_mod.EnoteaAuthError("login failed")
 
-    api_mod.MyGridClient.async_login = deny
+    api_mod.EnoteaClient.async_login = deny
     result = await flow.async_step_user(
-        {"email": "a@b.ch", "password": "wrong", "base_url": "https://x/api"}
+        {"email": "a@b.ch", "password": "wrong"}
     )
     assert result["type"] == "form", result
     assert result["errors"] == {"base": "invalid_auth"}, result["errors"]
@@ -124,11 +124,11 @@ async def main() -> int:
 
     # 3. unreachable API -> cannot_connect
     async def boom(self):
-        raise api_mod.MyGridConnectionError("down")
+        raise api_mod.EnoteaConnectionError("down")
 
-    api_mod.MyGridClient.async_login = boom
+    api_mod.EnoteaClient.async_login = boom
     result = await flow.async_step_user(
-        {"email": "a@b.ch", "password": "x", "base_url": "https://x/api"}
+        {"email": "a@b.ch", "password": "x"}
     )
     assert result["errors"] == {"base": "cannot_connect"}, result["errors"]
     print("ok: unreachable -> cannot_connect")
@@ -140,12 +140,12 @@ async def main() -> int:
     async def chargers(self):
         return []
 
-    api_mod.MyGridClient.async_login = ok
-    api_mod.MyGridClient.async_get_chargers = chargers
-    api_mod.MyGridClient.async_close = ok
+    api_mod.EnoteaClient.async_login = ok
+    api_mod.EnoteaClient.async_get_chargers = chargers
+    api_mod.EnoteaClient.async_close = ok
     flow = Flow()
     result = await flow.async_step_user(
-        {"email": "Me@Example.CH", "password": "pw", "base_url": "https://x/api"}
+        {"email": "Me@Example.CH", "password": "pw"}
     )
     assert result["type"] == "create_entry", result
     assert flow.unique_id == "me@example.ch", flow.unique_id
@@ -156,7 +156,7 @@ async def main() -> int:
     flow.aborted = "already_configured"
     try:
         await flow.async_step_user(
-            {"email": "me@example.ch", "password": "pw", "base_url": "https://x/api"}
+            {"email": "me@example.ch", "password": "pw"}
         )
     except _Abort as err:
         assert "already_configured" in str(err)

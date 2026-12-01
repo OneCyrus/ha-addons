@@ -1,4 +1,4 @@
-"""Config flow for the mygrid integration."""
+"""Config flow for the enotea integration."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
-from .api import MyGridAuthError, MyGridClient, MyGridConnectionError
+from .api import EnoteaAuthError, EnoteaClient, EnoteaConnectionError
 from .const import DEFAULT_BASE_URL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -18,12 +18,11 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): str,
-        vol.Optional("base_url", default=DEFAULT_BASE_URL): str,
     }
 )
 
 
-class MyGridConfigFlow(ConfigFlow, domain=DOMAIN):
+class EnoteaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the UI setup."""
 
     VERSION = 1
@@ -35,20 +34,21 @@ class MyGridConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            client = MyGridClient(
+            client = EnoteaClient(
                 email=user_input[CONF_EMAIL],
                 password=user_input[CONF_PASSWORD],
-                base_url=user_input.get("base_url"),
+                # The API endpoint is fixed; it is not user-configurable.
+                base_url=DEFAULT_BASE_URL,
             )
             try:
                 await client.async_login()
                 await client.async_get_chargers()
-            except MyGridAuthError:
+            except EnoteaAuthError:
                 errors["base"] = "invalid_auth"
-            except MyGridConnectionError:
+            except EnoteaConnectionError:
                 errors["base"] = "cannot_connect"
             except Exception:
-                _LOGGER.exception("Unexpected error during mygrid setup")
+                _LOGGER.exception("Unexpected error during enotea setup")
                 errors["base"] = "unknown"
             else:
                 await self.async_set_unique_id(user_input[CONF_EMAIL].lower())

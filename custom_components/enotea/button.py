@@ -8,10 +8,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import Charger, MyGridCommandError, Socket
+from .api import Charger, EnoteaCommandError, Socket
 from .const import STARTABLE_STATES, STOPPABLE_STATES
-from .coordinator import MyGridCoordinator, effective_status
-from .entity import MyGridSocketEntity
+from .coordinator import EnoteaCoordinator, effective_status
+from .entity import EnoteaSocketEntity
 
 
 async def async_setup_entry(
@@ -25,13 +25,13 @@ async def async_setup_entry(
 
     for charger in (coordinator.data.chargers if coordinator.data else []):
         for socket in charger.sockets:
-            entities.append(MyGridStartButton(coordinator, charger, socket))
-            entities.append(MyGridStopButton(coordinator, charger, socket))
+            entities.append(EnoteaStartButton(coordinator, charger, socket))
+            entities.append(EnoteaStopButton(coordinator, charger, socket))
 
     async_add_entities(entities)
 
 
-class MyGridCommandButton(MyGridSocketEntity, ButtonEntity):
+class EnoteaCommandButton(EnoteaSocketEntity, ButtonEntity):
     """Shared logic for the two command buttons."""
 
     _requires_state: frozenset[str] = frozenset()
@@ -59,19 +59,19 @@ class MyGridCommandButton(MyGridSocketEntity, ButtonEntity):
 
         try:
             await self._async_send(charger, socket)
-        except MyGridCommandError as err:
+        except EnoteaCommandError as err:
             if err.is_payment_problem:
                 raise HomeAssistantError(
-                    "mygrid refused the command: no payment method on the account. "
-                    "Add a card in the mygrid app first."
+                    "enotea refused the command: no payment method on the account. "
+                    "Add a card in the enotea app first."
                 ) from err
-            raise HomeAssistantError(f"mygrid refused the command: {err}") from err
+            raise HomeAssistantError(f"enotea refused the command: {err}") from err
 
         # The API needs a moment; refresh so the UI is not stuck on old state.
         await self.coordinator.async_request_refresh()
 
 
-class MyGridStartButton(MyGridCommandButton):
+class EnoteaStartButton(EnoteaCommandButton):
     """Start charging on this socket."""
 
     _attr_translation_key = "start_charging"
@@ -79,16 +79,17 @@ class MyGridStartButton(MyGridCommandButton):
     _requires_state = STARTABLE_STATES
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_start"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     async def _async_send(self, charger: Charger, socket: Socket) -> None:
         await self.coordinator.client.async_start_charging(charger, socket)
 
 
-class MyGridStopButton(MyGridCommandButton):
+class EnoteaStopButton(EnoteaCommandButton):
     """Stop charging on this socket."""
 
     _attr_translation_key = "stop_charging"
@@ -96,10 +97,11 @@ class MyGridStopButton(MyGridCommandButton):
     _requires_state = STOPPABLE_STATES
 
     def __init__(
-        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+        self, coordinator: EnoteaCoordinator, charger: Charger, socket: Socket
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_stop"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     async def _async_send(self, charger: Charger, socket: Socket) -> None:
         await self.coordinator.client.async_stop_charging(charger, socket)

@@ -1,17 +1,22 @@
-"""Constants for the mygrid integration."""
+"""Constants for the enotea integration."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
-DOMAIN = "mygrid"
-DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
+DOMAIN = "enotea"
+DEFAULT_BASE_URL = "https://backoffice.enotea.services/api"
 
 # Live state is polled. The app itself uses 10-15 s; we stay conservative to be a
 # good citizen on a shared production API.
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
 MIN_SCAN_INTERVAL = timedelta(seconds=15)
 HISTORY_SCAN_INTERVAL = timedelta(minutes=15)
+
+# Tariffs change rarely; cache them for an hour.
+TARIFF_TTL = timedelta(hours=1)
+# Lifetime energy needs a full history scan; refresh it every 6 hours.
+LIFETIME_REFRESH = timedelta(hours=6)
 
 # The app allows 15 s for a command to take effect before giving up.
 COMMAND_TIMEOUT = 15

@@ -1,10 +1,10 @@
-# mygrid API notes (as used by this integration)
+# Enotea API notes (as used by this integration)
 
 Base URL: `https://backoffice.mygrid.services/api`
 Auth: `Authorization: Bearer <jwt>` from `POST /auth/login`
 
 These endpoints and payloads were derived from the shipped app
-(`Enotea` 1.9.6 / mygrid 1.9.6) and the vendor's published OpenAPI specs. Where the
+(`Enotea` 1.9.6 / Enotea 1.9.6) and the vendor's published OpenAPI specs. Where the
 two disagree, **the app is right** — it is what actually runs.
 
 ## Login
@@ -30,7 +30,8 @@ There is no refresh token. On a 401 the integration re-logs in once.
 | `GET /chargers` | charger list, each with `deviceId`, `activeConnection`, `powerActiveImport`, `locationInfo`, and a `sockets[]` array |
 | `GET /transactions/live` | in-progress sessions (`transactionId`, `chargerId`, `consumptionKWH`) |
 | `GET /users/me` | `billingEnabled`, `balance`, `paymentMethodMandatory` |
-| `GET /chargers/{id}/tariff` | price elements (not yet surfaced as entities) |
+| `GET /chargers/{id}/tariff` | price elements; drives the price sensor |
+| `GET /transactions/history` | completed sessions; drives the total-energy sensor |
 
 Not used, but present: `/transactions/history`, `/transactions/export`,
 `/transactions/insights/daily`, `/transactions/insights/monthly`,
@@ -101,3 +102,46 @@ not an API value. Do not treat it as a state.
   app sends a string; this integration matches the app.
 - Response shapes for `/transactions/history` and the insights/zev endpoints — the
   app reshapes them client-side, so the raw JSON differs from what it displays.
+
+
+## Tariff response shape (important)
+
+The endpoint returns **two** tariffs, and the app renders them as a
+Current / Upcoming toggle (`prices:current`, `prices:upcoming` i18n keys):
+
+```json
+{
+  "currentPrice": 0.52,
+  "currency": "CHF",
+
+  "tariffs": {
+    "currency": "CHF",
+    "priceElements": [
+      {"type": "Energy",  "price": 0.48, "priceUnit": "/kWh",     "tax": 8.1},
+      {"type": "Session", "price": 1.5,  "priceUnit": "/Session", "tax": 8.1}
+    ]
+  },
+
+  "upcoming": {
+    "tariffs": {
+      "priceElements": [
+        {"type": "Energy", "price": 0.52, "priceUnit": "/kWh", "tax": 8.1}
+      ]
+    },
+    "validFrom": "01.01.2027",
+    "validTo": "31.12.2027"
+  }
+}
+```
+
+- **Top level = the tariff in force now.** This is what the price sensor reports.
+- **`upcoming` = the successor tariff**, effective from its `validFrom`. It is
+  not the current price — showing it as such would display next year's rate today.
+
+Bytecode evidence: the prices screen builds a two-option switch with values
+`current` and `upcoming`, then renders `data.upcoming.tariffs.priceElements` when
+`upcoming` is selected and the top-level elements otherwise.
+
+The published OpenAPI spec documents `tariffs` but **omits `upcoming` entirely**.
+
+`tax` is a **percentage**, so gross = `price * (1 + tax / 100)`.

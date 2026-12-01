@@ -77,7 +77,12 @@ _stub("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
 _stub("homeassistant.exceptions", HomeAssistantError=type("HomeAssistantError", (Exception,), {}))
 
 _enum_members = _enum(
-    ENUM="enum", POWER="power", ENERGY="energy", BATTERY_CHARGING="battery_charging", PLUG="plug"
+    ENUM="enum",
+    POWER="power",
+    ENERGY="energy",
+    BATTERY_CHARGING="battery_charging",
+    PLUG="plug",
+    DATE="date",
 )
 _stub("homeassistant.components")
 _stub(
@@ -101,19 +106,19 @@ if "aiohttp" not in sys.modules:
     aio.ClientSession = lambda **kw: None
 
 # ------------------------------------------------------------------ module load
-pkg = types.ModuleType("mygrid")
-pkg.__path__ = [str(ROOT / "custom_components" / "mygrid")]
-sys.modules["mygrid"] = pkg
+pkg = types.ModuleType("enotea")
+pkg.__path__ = [str(ROOT / "custom_components" / "enotea")]
+sys.modules["enotea"] = pkg
 
 
 def _load(name):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        f"mygrid.{name}", ROOT / "custom_components" / "mygrid" / f"{name}.py"
+        f"enotea.{name}", ROOT / "custom_components" / "enotea" / f"{name}.py"
     )
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[f"mygrid.{name}"] = mod
+    sys.modules[f"enotea.{name}"] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -171,7 +176,7 @@ def build_data():
             socket="LP1", start="30.11.2026 20:10", energy_kwh=4.2,
         )
     ]
-    return coo.MyGridData(
+    return coo.EnoteaData(
         chargers=chargers,
         live=live,
         user=A.UserInfo(email="me@example.ch", billing_enabled=True, balance=12.4),

@@ -1,4 +1,4 @@
-"""Async client for the mygrid / Enotea API.
+"""Async client for the enotea / Enotea API.
 
 Endpoint and payload details here were derived from the app's Hermes bytecode and
 the vendor's published OpenAPI specs. Where the two disagree, the bytecode wins --
@@ -27,19 +27,19 @@ _LOGGER = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 30
 
 
-class MyGridError(Exception):
+class EnoteaError(Exception):
     """Base error."""
 
 
-class MyGridAuthError(MyGridError):
+class EnoteaAuthError(EnoteaError):
     """Credentials rejected."""
 
 
-class MyGridConnectionError(MyGridError):
+class EnoteaConnectionError(EnoteaError):
     """Transport or server failure."""
 
 
-class MyGridCommandError(MyGridError):
+class EnoteaCommandError(EnoteaError):
     """A command was refused by the server."""
 
     def __init__(self, message: str, code: str | None = None) -> None:
@@ -99,6 +99,74 @@ class LiveTransaction:
 
 
 @dataclass(slots=True)
+class HistoryTransaction:
+    """A completed charging session from /transactions/history."""
+
+    transaction_id: str | None
+    charger_id: str | None
+    start: str | None
+    energy_kwh: float | None
+    cost: float | None
+    currency: str | None
+
+
+@dataclass(slots=True)
+class PriceElement:
+    """One priced component of a tariff (energy, session fee, ...)."""
+
+    type: str | None
+    price: float | None
+    price_unit: str | None
+    tax: float | None
+
+
+@dataclass(slots=True)
+class Tariff:
+    """A tariff as returned by /chargers/{id}/tariff.
+
+    The response carries TWO tariffs:
+
+      {
+        "currentPrice": 0.52, "currency": "CHF",
+        "tariffs":  {"priceElements": [...]},   # the tariff in force NOW
+        "upcoming": {"tariffs": {"priceElements": [...]},   # the NEXT tariff
+                     "validFrom": "01.01.2027",
+                     "validTo":   "31.12.2027"}
+      }
+
+    The app renders a Current / Upcoming toggle from exactly these two
+    (``prices:current`` and ``prices:upcoming`` i18n keys). The top level is the
+    current tariff; ``upcoming`` is the successor that takes effect on its
+    ``validFrom``.
+
+    The published OpenAPI spec documents only ``tariffs`` and omits ``upcoming``.
+    """
+
+    current_price: float | None = None
+    currency: str | None = None
+    valid_from: str | None = None
+    valid_to: str | None = None
+    price_elements: list[PriceElement] = field(default_factory=list)
+    #: The tariff that will take effect next, if the server announces one.
+    upcoming_valid_from: str | None = None
+    upcoming_valid_to: str | None = None
+    upcoming_energy_price: float | None = None
+
+    @property
+    def energy_price_per_kwh(self) -> float | None:
+        """Current price per kWh including tax."""
+        return _energy_price(self.price_elements)
+
+    @property
+    def session_fee(self) -> float | None:
+        """Flat per-session fee, if present."""
+        for el in self.price_elements:
+            if (el.type or "").lower() in ("session", "flat"):
+                return _gross(el.price, el.tax)
+        return None
+
+
+@dataclass(slots=True)
 class UserInfo:
     """Account summary, used to pre-check whether charging can be billed."""
 
@@ -110,7 +178,7 @@ class UserInfo:
     lastname: str | None = None
 
 
-class MyGridClient:
+class EnoteaClient:
     """Minimal async client covering the endpoints the integration needs."""
 
     def __init__(
@@ -172,9 +240,9 @@ class MyGridClient:
                         return await self._request(
                             method, path, json=json, params=params, _retry=False
                         )
-                    raise MyGridAuthError("Authentication rejected")
+                    raise EnoteaAuthError("Authentication rejected")
                 if resp.status >= 400:
-                    raise MyGridConnectionError(
+                    raise EnoteaConnectionError(
                         f"HTTP {resp.status} for {path}: {text[:200]}"
                     )
                 if not text:
@@ -183,13 +251,13 @@ class MyGridClient:
                     payload = await resp.json(content_type=None)
                 except ValueError:
                     # Some endpoints answer with HTML on error paths.
-                    raise MyGridConnectionError(
+                    raise EnoteaConnectionError(
                         f"Non-JSON response for {path}: {text[:200]}"
                     ) from None
         except aiohttp.ClientError as err:
-            raise MyGridConnectionError(f"Connection error: {err}") from err
+            raise EnoteaConnectionError(f"Connection error: {err}") from err
         except TimeoutError as err:
-            raise MyGridConnectionError("Request timed out") from err
+            raise EnoteaConnectionError("Request timed out") from err
         return payload
 
     # ---------------------------------------------------------------------- auth
@@ -211,18 +279,18 @@ class MyGridClient:
                     headers={"Accept": "application/json"},
                 ) as resp:
                     if resp.status >= 400:
-                        raise MyGridAuthError(f"Login failed with HTTP {resp.status}")
+                        raise EnoteaAuthError(f"Login failed with HTTP {resp.status}")
                     body = await resp.json(content_type=None)
             except aiohttp.ClientError as err:
-                raise MyGridConnectionError(f"Connection error: {err}") from err
+                raise EnoteaConnectionError(f"Connection error: {err}") from err
 
             if not isinstance(body, dict) or not body.get("success"):
                 error = (body or {}).get("error", "login failed")
-                raise MyGridAuthError(f"Login failed: {error}")
+                raise EnoteaAuthError(f"Login failed: {error}")
 
             token = body.get("token")
             if not token:
-                raise MyGridAuthError("Login succeeded but no token was returned")
+                raise EnoteaAuthError("Login succeeded but no token was returned")
             self._token = token
             _LOGGER.debug("Authenticated as %s", self._email)
 
@@ -237,10 +305,57 @@ class MyGridClient:
         """Return in-progress charging sessions."""
         try:
             data = await self._request("GET", "/transactions/live")
-        except MyGridConnectionError:
+        except EnoteaConnectionError:
             # Not present for every account; absence is not an error.
             return []
         return [_parse_live(item) for item in (data or [])]
+
+    async def async_get_transaction_history(
+        self, max_pages: int = 50
+    ) -> list[HistoryTransaction]:
+        """Return completed sessions.
+
+        The app uses an infinite query here, so the endpoint paginates. The
+        response is either a bare list or wrapped in a data envelope; both are
+        handled.
+        """
+        out: list[HistoryTransaction] = []
+        for page in range(1, max_pages + 1):
+            try:
+                payload = await self._request(
+                    "GET", "/transactions/history", params={"page": page}
+                )
+            except EnoteaConnectionError:
+                break
+
+            if isinstance(payload, dict):
+                items = payload.get("data") or payload.get("results") or []
+                has_more = bool(payload.get("has_more") or payload.get("next"))
+            else:
+                items = payload or []
+                has_more = False
+
+            if not isinstance(items, list) or not items:
+                break
+
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                out.append(
+                    HistoryTransaction(
+                        transaction_id=item.get("transactionId"),
+                        charger_id=item.get("chargerId")
+                        or item.get("assetDeviceId"),
+                        start=item.get("start"),
+                        energy_kwh=item.get("consumptionKWH"),
+                        cost=item.get("costNet"),
+                        currency=item.get("currency"),
+                    )
+                )
+
+            if not has_more:
+                break
+        return out
 
     async def async_get_user_me(self) -> UserInfo:
         """Return the account summary (billing state matters before charging)."""
@@ -254,9 +369,10 @@ class MyGridClient:
             lastname=data.get("lastname"),
         )
 
-    async def async_get_charger_tariff(self, charger_id: int | str) -> dict[str, Any]:
-        """Return the current tariff for a charger."""
-        return await self._request("GET", f"/chargers/{charger_id}/tariff") or {}
+    async def async_get_charger_tariff(self, charger_id: int | str) -> Tariff | None:
+        """Return the tariff for a charger."""
+        raw = await self._request("GET", f"/chargers/{charger_id}/tariff")
+        return _parse_tariff(raw) if raw else None
 
     # ------------------------------------------------------------------- commands
 
@@ -268,15 +384,15 @@ class MyGridClient:
         """
         try:
             result = await self._request("POST", "/commands", json=body)
-        except MyGridConnectionError as err:
-            raise MyGridCommandError(str(err)) from err
+        except EnoteaConnectionError as err:
+            raise EnoteaCommandError(str(err)) from err
 
         if isinstance(result, dict) and result.get("error"):
-            raise MyGridCommandError(
+            raise EnoteaCommandError(
                 str(result["error"]), code=result.get("error")
             )
         if isinstance(result, dict) and result.get("success") is False:
-            raise MyGridCommandError(
+            raise EnoteaCommandError(
                 str(result.get("error", "command refused")),
                 code=result.get("error"),
             )
@@ -365,6 +481,71 @@ def _parse_charger(raw: dict[str, Any]) -> Charger:
         serial_number=raw.get("serialNumber"),
         firmware_version=raw.get("firmwareVersion"),
         address=address or None,
+    )
+
+
+def _parse_price_element(raw: dict[str, Any]) -> PriceElement:
+    return PriceElement(
+        type=raw.get("type"),
+        price=raw.get("price"),
+        price_unit=raw.get("priceUnit") or raw.get("price_unit"),
+        tax=raw.get("tax"),
+    )
+
+
+def _gross(price: float | None, tax: float | None) -> float | None:
+    """Apply a tax percentage to a net price."""
+    if price is None:
+        return None
+    return round(price * (1 + (tax or 0.0) / 100.0), 4)
+
+
+def _energy_price(elements: list[PriceElement]) -> float | None:
+    """Return the gross energy price from a price-element list."""
+    for el in elements:
+        if (el.type or "").lower() == "energy":
+            return _gross(el.price, el.tax)
+    return None
+
+
+def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
+    """Parse the tariff payload.
+
+    Top level is the tariff in force now; ``upcoming`` is the next one. The
+    published spec puts price elements under ``tariffs``; tolerate a bare
+    ``priceElements`` as well.
+    """
+    if not isinstance(raw, dict):
+        return None
+
+    def elements_of(node: Any) -> list[PriceElement]:
+        if not isinstance(node, dict):
+            return []
+        costs = node.get("tariffs") or node.get("tarrifs") or node
+        raw_elements = costs.get("priceElements") or []
+        return [
+            _parse_price_element(el)
+            for el in raw_elements
+            if isinstance(el, dict)
+        ]
+
+    current_elements = elements_of(raw)
+    upcoming_raw = raw.get("upcoming")
+    upcoming_elements = elements_of(upcoming_raw)
+
+    return Tariff(
+        current_price=raw.get("currentPrice"),
+        currency=raw.get("currency"),
+        valid_from=raw.get("validFrom"),
+        valid_to=raw.get("validTo"),
+        price_elements=current_elements,
+        upcoming_valid_from=(upcoming_raw or {}).get("validFrom")
+        if isinstance(upcoming_raw, dict)
+        else None,
+        upcoming_valid_to=(upcoming_raw or {}).get("validTo")
+        if isinstance(upcoming_raw, dict)
+        else None,
+        upcoming_energy_price=_energy_price(upcoming_elements),
     )
 
 

@@ -1,0 +1,74 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Enotea account",
+        "description": "Sign in with the same email and password you use in the Enotea app.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Login was rejected. Check the email and password.",
+      "cannot_connect": "Could not reach the Enotea API.",
+      "unknown": "Unexpected error. Check the Home Assistant log."
+    },
+    "abort": {
+      "already_configured": "This account is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "charger_status": {
+        "name": "Status"
+      },
+      "socket_state": {
+        "name": "{socket} state"
+      },
+      "session_energy": {
+        "name": "{socket} session energy"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "max_power": {
+        "name": "{socket} max power"
+      },
+      "price_per_kwh": {
+        "name": "Price per kWh"
+      },
+      "lifetime_energy": {
+        "name": "Total energy"
+      },
+      "upcoming_price_per_kwh": {
+        "name": "Upcoming price per kWh"
+      },
+      "upcoming_valid_from": {
+        "name": "Upcoming tariff valid from"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "{socket} charging"
+      },
+      "plugged": {
+        "name": "{socket} cable connected"
+      }
+    },
+    "button": {
+      "start_charging": {
+        "name": "{socket} start charging"
+      },
+      "stop_charging": {
+        "name": "{socket} stop charging"
+      }
+    },
+    "switch": {
+      "cable_lock": {
+        "name": "Cable lock"
+      }
+    }
+  }
+}
