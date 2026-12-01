@@ -1,0 +1,96 @@
+"""Binary sensors: cable connection and charging activity."""
+
+from __future__ import annotations
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .api import Charger, Socket
+from .const import (
+    STATUS_CHARGING,
+    STATUS_PREPARING,
+    STATUS_SUSPENDED_CAR,
+    STATUS_SUSPENDED_CHARGER,
+)
+from .coordinator import MyGridCoordinator, effective_status
+from .entity import MyGridSocketEntity
+
+# A car is considered plugged in from the moment the socket leaves Available
+# until it finishes.
+PLUGGED_STATES = frozenset(
+    {
+        STATUS_CHARGING,
+        STATUS_PREPARING,
+        STATUS_SUSPENDED_CAR,
+        STATUS_SUSPENDED_CHARGER,
+        "Finishing",
+    }
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Create one binary sensor per socket."""
+    coordinator = entry.runtime_data
+    entities: list[BinarySensorEntity] = []
+
+    for charger in (coordinator.data.chargers if coordinator.data else []):
+        for socket in charger.sockets:
+            entities.append(MyGridChargingBinarySensor(coordinator, charger, socket))
+            entities.append(MyGridPluggedBinarySensor(coordinator, charger, socket))
+
+    async_add_entities(entities)
+
+
+class MyGridChargingBinarySensor(MyGridSocketEntity, BinarySensorEntity):
+    """On while the socket is actively charging."""
+
+    _attr_translation_key = "charging"
+    _attr_device_class = BinarySensorDeviceClass.BATTERY_CHARGING
+
+    def __init__(
+        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+    ) -> None:
+        super().__init__(coordinator, charger, socket)
+        self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_charging"
+
+    @property
+    def is_on(self) -> bool | None:
+        charger = self.charger
+        socket = self.socket
+        if charger is None or socket is None:
+            return None
+        return (
+            effective_status(charger, socket.status, socket.status_report)
+            == STATUS_CHARGING
+        )
+
+
+class MyGridPluggedBinarySensor(MyGridSocketEntity, BinarySensorEntity):
+    """On while a vehicle is connected to the socket."""
+
+    _attr_translation_key = "plugged"
+    _attr_device_class = BinarySensorDeviceClass.PLUG
+
+    def __init__(
+        self, coordinator: MyGridCoordinator, charger: Charger, socket: Socket
+    ) -> None:
+        super().__init__(coordinator, charger, socket)
+        self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_plugged"
+
+    @property
+    def is_on(self) -> bool | None:
+        charger = self.charger
+        socket = self.socket
+        if charger is None or socket is None:
+            return None
+        status = effective_status(charger, socket.status, socket.status_report)
+        return status in PLUGGED_STATES

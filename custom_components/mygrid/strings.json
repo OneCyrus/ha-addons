@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "mygrid account",
+        "description": "Sign in with the same email and password you use in the mygrid / Enotea app.",
+        "data": {
+          "email": "Email",
+          "password": "Password",
+          "base_url": "API base URL"
+        },
+        "data_description": {
+          "base_url": "Only change this if mygrid support gave you a different endpoint."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Login was rejected. Check the email and password.",
+      "cannot_connect": "Could not reach the mygrid API.",
+      "unknown": "Unexpected error. Check the Home Assistant log."
+    },
+    "abort": {
+      "already_configured": "This account is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "charger_status": { "name": "Status" },
+      "socket_state": { "name": "State" },
+      "session_energy": { "name": "Session energy" },
+      "power": { "name": "Power" },
+      "max_power": { "name": "Max power" }
+    },
+    "binary_sensor": {
+      "charging": { "name": "Charging" },
+      "plugged": { "name": "Cable connected" }
+    },
+    "button": {
+      "start_charging": { "name": "Start charging" },
+      "stop_charging": { "name": "Stop charging" }
+    },
+    "switch": {
+      "cable_lock": { "name": "Cable lock" }
+    }
+  }
+}

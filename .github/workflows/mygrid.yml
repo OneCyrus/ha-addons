@@ -1,0 +1,83 @@
+name: mygrid integration
+
+on:
+  push:
+    paths:
+      - "custom_components/mygrid/**"
+      - "tests/**"
+      - "hacs.json"
+      - ".github/workflows/mygrid.yml"
+  pull_request:
+    paths:
+      - "custom_components/mygrid/**"
+      - "tests/**"
+      - "hacs.json"
+      - ".github/workflows/mygrid.yml"
+
+jobs:
+  lint:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff
+
+      - name: Ruff
+        run: ruff check custom_components/mygrid tests
+
+      - name: Validate JSON
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          bad = []
+          files = list(pathlib.Path("custom_components/mygrid").rglob("*.json"))
+          files.append(pathlib.Path("hacs.json"))
+          for f in files:
+              try:
+                  json.loads(f.read_text())
+              except Exception as exc:
+                  bad.append(f"{f}: {exc}")
+          if bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          print(f"{len(files)} JSON files valid")
+          PY
+
+      - name: strings.json matches translations/en.json
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          base = pathlib.Path("custom_components/mygrid")
+          a = json.loads((base / "strings.json").read_text())
+          b = json.loads((base / "translations" / "en.json").read_text())
+          if a != b:
+              print("strings.json and translations/en.json differ")
+              sys.exit(1)
+          print("translation sources in sync")
+          PY
+
+      - name: Smoke tests
+        run: python tests/smoke_test.py
+
+      - name: Config flow tests
+        run: python tests/config_flow_test.py
+
+      - name: Entity listing builds
+        run: python tests/list_entities.py > /dev/null
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # The repo also hosts add-ons, so the brand check is not meaningful.
+          ignore: brands

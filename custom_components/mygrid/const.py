@@ -1,0 +1,62 @@
+"""Constants for the mygrid integration."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+DOMAIN = "mygrid"
+DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
+
+# Live state is polled. The app itself uses 10-15 s; we stay conservative to be a
+# good citizen on a shared production API.
+DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
+MIN_SCAN_INTERVAL = timedelta(seconds=15)
+HISTORY_SCAN_INTERVAL = timedelta(minutes=15)
+
+# The app allows 15 s for a command to take effect before giving up.
+COMMAND_TIMEOUT = 15
+
+# --- command types (proven from the app's Hermes bytecode) -------------------
+CMD_START_CHARGING = "START_CHARGING"
+CMD_STOP_CHARGING = "STOP_CHARGING"
+CMD_SET_CABLE_LOCK = "SET_CABLE_LOCK"
+
+# --- socket / charger status vocabulary (complete, from label_* constants) --
+STATUS_AVAILABLE = "Available"
+STATUS_CHARGING = "Charging"
+STATUS_PREPARING = "Preparing"
+STATUS_FINISHING = "Finishing"
+STATUS_SUSPENDED_CAR = "SuspendedCAR"
+STATUS_SUSPENDED_CHARGER = "SuspendedCHARGER"
+STATUS_OFFLINE = "Offline"
+STATUS_UNAVAILABLE = "Unavailable"
+STATUS_ERROR = "Error"
+STATUS_UNKNOWN = "Unknown"
+
+SOCKET_STATUSES: tuple[str, ...] = (
+    STATUS_AVAILABLE,
+    STATUS_CHARGING,
+    STATUS_PREPARING,
+    STATUS_FINISHING,
+    STATUS_SUSPENDED_CAR,
+    STATUS_SUSPENDED_CHARGER,
+    STATUS_OFFLINE,
+    STATUS_UNAVAILABLE,
+    STATUS_ERROR,
+    STATUS_UNKNOWN,
+)
+
+# States in which a START_CHARGING command may be accepted.
+STARTABLE_STATES = frozenset({STATUS_AVAILABLE})
+# States in which a STOP_CHARGING command makes sense.
+STOPPABLE_STATES = frozenset(
+    {STATUS_CHARGING, STATUS_PREPARING, STATUS_SUSPENDED_CAR, STATUS_SUSPENDED_CHARGER}
+)
+
+# A statusReport older than this, combined with activeConnection False, means we
+# treat the charger as offline regardless of the reported status.
+STALE_STATUS_SECONDS = 60
+
+# --- server error codes the app maps ---------------------------------------
+ERR_NO_PAYMENT_METHOD = "NO_PAYMENT_METHOD"
+ERR_RFID_ALREADY_USED = "RFID_ALREADY_USED"
