@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "enotea"
-DEFAULT_BASE_URL = "https://backoffice.enotea.services/api"
+# The API host is mygrid's; "Enotea" is only the white-label app brand.
+# Renaming the integration must never rewrite this hostname.
+DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
 
 # Live state is polled. The app itself uses 10-15 s; we stay conservative to be a
 # good citizen on a shared production API.
