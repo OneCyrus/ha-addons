@@ -113,12 +113,18 @@ FIXTURES = {
     "/chargers/16/tariff": {
         "currentPrice": 0.52,
         "currency": "CHF",
+        "tariffs": {
+            "currency": "CHF",
+            "priceElements": [
+                {"type": "Energy", "price": 0.48, "priceUnit": "/kWh", "tax": 8.1},
+                {"type": "Session", "price": 1.5, "priceUnit": "/Session", "tax": 8.1},
+            ],
+        },
         "upcoming": {
             "tariffs": {
                 "currency": "CHF",
                 "priceElements": [
-                    {"type": "Energy", "price": 0.48, "priceUnit": "/kWh", "tax": 8.1},
-                    {"type": "Session", "price": 1.5, "priceUnit": "/Session", "tax": 8.1},
+                    {"type": "Energy", "price": 0.52, "priceUnit": "/kWh", "tax": 8.1},
                 ],
             },
             "validFrom": "01.01.2027",
@@ -231,16 +237,18 @@ async def main() -> int:
     user = await client.async_get_user_me()
     assert user.billing_enabled is True and user.balance == 12.4
 
-    # tariff: reads upcoming.tariffs.priceElements, applies tax
+    # tariff: top level is the CURRENT tariff, "upcoming" is the next one
     tariff = await client.async_get_charger_tariff(16)
     assert tariff is not None
-    assert tariff.is_upcoming is True
-    assert len(tariff.price_elements) == 2
-    # 0.48 * 1.081 = 0.51888 -> 0.5189
+    # current: 2 elements, energy 0.48 * 1.081
+    assert len(tariff.price_elements) == 2, len(tariff.price_elements)
     assert tariff.energy_price_per_kwh == 0.5189, tariff.energy_price_per_kwh
     assert tariff.session_fee == 1.6215, tariff.session_fee
     assert tariff.currency == "CHF"
-    assert tariff.valid_from == "01.01.2027"
+    # upcoming: a DIFFERENT price, not the current one
+    assert tariff.upcoming_energy_price == 0.5621, tariff.upcoming_energy_price
+    assert tariff.upcoming_valid_from == "01.01.2027"
+    assert tariff.upcoming_valid_to == "31.12.2027"
 
     # history: totals per charger
     hist = await client.async_get_transaction_history()

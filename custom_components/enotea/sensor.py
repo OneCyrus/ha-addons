@@ -239,7 +239,9 @@ class EnoteaPriceSensor(EnoteaChargerEntity, SensorEntity):
             "session_fee": tariff.session_fee,
             "valid_from": tariff.valid_from,
             "valid_to": tariff.valid_to,
-            "is_upcoming": tariff.is_upcoming,
+            "upcoming_energy_price": tariff.upcoming_energy_price,
+            "upcoming_valid_from": tariff.upcoming_valid_from,
+            "upcoming_valid_to": tariff.upcoming_valid_to,
             "price_elements": [
                 {
                     "type": el.type,

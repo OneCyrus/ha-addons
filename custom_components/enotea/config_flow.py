@@ -18,7 +18,6 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): str,
-        vol.Optional("base_url", default=DEFAULT_BASE_URL): str,
     }
 )
 
@@ -38,7 +37,8 @@ class EnoteaConfigFlow(ConfigFlow, domain=DOMAIN):
             client = EnoteaClient(
                 email=user_input[CONF_EMAIL],
                 password=user_input[CONF_PASSWORD],
-                base_url=user_input.get("base_url"),
+                # The API endpoint is fixed; it is not user-configurable.
+                base_url=DEFAULT_BASE_URL,
             )
             try:
                 await client.async_login()

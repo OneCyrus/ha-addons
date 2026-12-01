@@ -17,7 +17,7 @@ Per charging station (`device`), and per socket:
 | `sensor.*_session_energy` | energy | kWh delivered by the running session. `unknown` when idle. |
 | `sensor.*_power` | power | Live draw in kW (from `powerActiveImport`, reported in watts). |
 | `sensor.*_max_power` | power | Rated socket capacity. |
-| `sensor.*_price_per_kwh` | monetary | Current energy price incl. VAT. Attributes carry the session fee, validity window, and the full price-element breakdown. |
+| `sensor.*_price_per_kwh` | monetary | **Current** energy price incl. VAT. Attributes carry the session fee, the validity window, the full price-element breakdown, and the announced **upcoming** tariff (`upcoming_energy_price`, `upcoming_valid_from`). |
 | `sensor.*_total_energy` | energy | Lifetime kWh summed from session history. Refreshed every 6 h. |
 | `binary_sensor.*_charging` | battery charging | On while the socket is actively charging. |
 | `binary_sensor.*_cable_connected` | plug | On while a vehicle is connected. |

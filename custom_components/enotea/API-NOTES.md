@@ -106,20 +106,26 @@ not an API value. Do not treat it as a state.
 
 ## Tariff response shape (important)
 
-The published spec documents `tariffs.priceElements` directly on the tariff object.
-**The shipped app reads it under `upcoming` instead**, and that is what the server
-returns:
+The endpoint returns **two** tariffs, and the app renders them as a
+Current / Upcoming toggle (`prices:current`, `prices:upcoming` i18n keys):
 
 ```json
 {
   "currentPrice": 0.52,
   "currency": "CHF",
+
+  "tariffs": {
+    "currency": "CHF",
+    "priceElements": [
+      {"type": "Energy",  "price": 0.48, "priceUnit": "/kWh",     "tax": 8.1},
+      {"type": "Session", "price": 1.5,  "priceUnit": "/Session", "tax": 8.1}
+    ]
+  },
+
   "upcoming": {
     "tariffs": {
-      "currency": "CHF",
       "priceElements": [
-        {"type": "Energy",  "price": 0.48, "priceUnit": "/kWh",     "tax": 8.1},
-        {"type": "Session", "price": 1.5,  "priceUnit": "/Session", "tax": 8.1}
+        {"type": "Energy", "price": 0.52, "priceUnit": "/kWh", "tax": 8.1}
       ]
     },
     "validFrom": "01.01.2027",
@@ -128,8 +134,14 @@ returns:
 }
 ```
 
-Confirmed from bytecode: the tariff screen reads
-`data.upcoming.tariffs.priceElements` and uses `upcoming.validFrom` / `validTo`.
-The parser accepts both layouts, because the spec form may appear for other tariffs.
+- **Top level = the tariff in force now.** This is what the price sensor reports.
+- **`upcoming` = the successor tariff**, effective from its `validFrom`. It is
+  not the current price — showing it as such would display next year's rate today.
 
-`tax` is a **percentage**, so the gross price is `price * (1 + tax / 100)`.
+Bytecode evidence: the prices screen builds a two-option switch with values
+`current` and `upcoming`, then renders `data.upcoming.tariffs.priceElements` when
+`upcoming` is selected and the top-level elements otherwise.
+
+The published OpenAPI spec documents `tariffs` but **omits `upcoming` entirely**.
+
+`tax` is a **percentage**, so gross = `price * (1 + tax / 100)`.

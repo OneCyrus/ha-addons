@@ -53,10 +53,19 @@ produces `3 + 3N` entities, and there is one cable-lock switch per charger.
 `Power` only appears when the API reports `powerActiveImport`. It converts watts to
 kW.
 
-`Price per kWh` is the energy price **including VAT**, derived from the tariff's
-energy price element. Attributes carry `session_fee`, `valid_from`, `valid_to`,
-`is_upcoming` and the raw `price_elements` list, so a template can compute a
-session cost precisely.
+`Price per kWh` is the **current** energy price including VAT. Attributes:
+
+| Attribute | Meaning |
+|---|---|
+| `session_fee` | flat per-session fee incl. VAT, if the tariff has one |
+| `valid_from` / `valid_to` | validity window of the current tariff |
+| `upcoming_energy_price` | the **next** tariff's energy price, if announced |
+| `upcoming_valid_from` / `upcoming_valid_to` | when that one starts and ends |
+| `price_elements` | raw breakdown: `type`, `price`, `unit`, `tax_percent` |
+
+The upcoming fields are separate on purpose. The API returns two tariffs at once
+(current and next); the sensor reports the current one, because a rate that does
+not apply until next January must not drive today's cost calculation.
 
 `Total energy` sums `consumptionKWH` across the charger's session history. It is a
 `total_increasing` counter suitable for the Energy dashboard. Because it needs a

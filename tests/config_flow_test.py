@@ -116,7 +116,7 @@ async def main() -> int:
 
     api_mod.EnoteaClient.async_login = deny
     result = await flow.async_step_user(
-        {"email": "a@b.ch", "password": "wrong", "base_url": "https://x/api"}
+        {"email": "a@b.ch", "password": "wrong"}
     )
     assert result["type"] == "form", result
     assert result["errors"] == {"base": "invalid_auth"}, result["errors"]
@@ -128,7 +128,7 @@ async def main() -> int:
 
     api_mod.EnoteaClient.async_login = boom
     result = await flow.async_step_user(
-        {"email": "a@b.ch", "password": "x", "base_url": "https://x/api"}
+        {"email": "a@b.ch", "password": "x"}
     )
     assert result["errors"] == {"base": "cannot_connect"}, result["errors"]
     print("ok: unreachable -> cannot_connect")
@@ -145,7 +145,7 @@ async def main() -> int:
     api_mod.EnoteaClient.async_close = ok
     flow = Flow()
     result = await flow.async_step_user(
-        {"email": "Me@Example.CH", "password": "pw", "base_url": "https://x/api"}
+        {"email": "Me@Example.CH", "password": "pw"}
     )
     assert result["type"] == "create_entry", result
     assert flow.unique_id == "me@example.ch", flow.unique_id
@@ -156,7 +156,7 @@ async def main() -> int:
     flow.aborted = "already_configured"
     try:
         await flow.async_step_user(
-            {"email": "me@example.ch", "password": "pw", "base_url": "https://x/api"}
+            {"email": "me@example.ch", "password": "pw"}
         )
     except _Abort as err:
         assert "already_configured" in str(err)

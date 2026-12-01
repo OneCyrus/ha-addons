@@ -124,14 +124,22 @@ class PriceElement:
 class Tariff:
     """A tariff as returned by /chargers/{id}/tariff.
 
-    Shape confirmed from the app's bytecode:
-      {"currentPrice": n,
-       "upcoming": {"tariffs": {"priceElements": [...]},
-                    "validFrom": ..., "validTo": ...}}
+    The response carries TWO tariffs:
 
-    Note the published OpenAPI spec documents ``tariffs`` directly on the
-    tariff and has no ``upcoming`` key; the shipped app reads it under
-    ``upcoming``. Both are handled here.
+      {
+        "currentPrice": 0.52, "currency": "CHF",
+        "tariffs":  {"priceElements": [...]},   # the tariff in force NOW
+        "upcoming": {"tariffs": {"priceElements": [...]},   # the NEXT tariff
+                     "validFrom": "01.01.2027",
+                     "validTo":   "31.12.2027"}
+      }
+
+    The app renders a Current / Upcoming toggle from exactly these two
+    (``prices:current`` and ``prices:upcoming`` i18n keys). The top level is the
+    current tariff; ``upcoming`` is the successor that takes effect on its
+    ``validFrom``.
+
+    The published OpenAPI spec documents only ``tariffs`` and omits ``upcoming``.
     """
 
     current_price: float | None = None
@@ -139,24 +147,22 @@ class Tariff:
     valid_from: str | None = None
     valid_to: str | None = None
     price_elements: list[PriceElement] = field(default_factory=list)
-    is_upcoming: bool = False
+    #: The tariff that will take effect next, if the server announces one.
+    upcoming_valid_from: str | None = None
+    upcoming_valid_to: str | None = None
+    upcoming_energy_price: float | None = None
 
     @property
     def energy_price_per_kwh(self) -> float | None:
-        """Price per kWh including tax, if the tariff has an energy element."""
-        for el in self.price_elements:
-            if (el.type or "").lower() == "energy" and el.price is not None:
-                tax = el.tax or 0.0
-                return round(el.price * (1 + tax / 100.0), 4)
-        return None
+        """Current price per kWh including tax."""
+        return _energy_price(self.price_elements)
 
     @property
     def session_fee(self) -> float | None:
         """Flat per-session fee, if present."""
         for el in self.price_elements:
-            if (el.type or "").lower() in ("session", "flat") and el.price is not None:
-                tax = el.tax or 0.0
-                return round(el.price * (1 + tax / 100.0), 4)
+            if (el.type or "").lower() in ("session", "flat"):
+                return _gross(el.price, el.tax)
         return None
 
 
@@ -487,33 +493,59 @@ def _parse_price_element(raw: dict[str, Any]) -> PriceElement:
     )
 
 
+def _gross(price: float | None, tax: float | None) -> float | None:
+    """Apply a tax percentage to a net price."""
+    if price is None:
+        return None
+    return round(price * (1 + (tax or 0.0) / 100.0), 4)
+
+
+def _energy_price(elements: list[PriceElement]) -> float | None:
+    """Return the gross energy price from a price-element list."""
+    for el in elements:
+        if (el.type or "").lower() == "energy":
+            return _gross(el.price, el.tax)
+    return None
+
+
 def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
     """Parse the tariff payload.
 
-    The app reads ``upcoming.tarriffs.priceElements``; the spec documents
-    ``tarrifs.priceElements``. Accept either, preferring ``upcoming`` when the
-    user has selected the upcoming view.
+    Top level is the tariff in force now; ``upcoming`` is the next one. The
+    published spec puts price elements under ``tariffs``; tolerate a bare
+    ``priceElements`` as well.
     """
     if not isinstance(raw, dict):
         return None
 
-    node = raw.get("upcoming") or raw
-    is_upcoming = "upcoming" in raw and bool(raw.get("upcoming"))
+    def elements_of(node: Any) -> list[PriceElement]:
+        if not isinstance(node, dict):
+            return []
+        costs = node.get("tariffs") or node.get("tarrifs") or node
+        raw_elements = costs.get("priceElements") or []
+        return [
+            _parse_price_element(el)
+            for el in raw_elements
+            if isinstance(el, dict)
+        ]
 
-    costs = node.get("tariffs") or node.get("tarrifs") or {}
-    elements_raw = costs.get("priceElements") or node.get("priceElements") or []
-
-    elements = [
-        _parse_price_element(el) for el in elements_raw if isinstance(el, dict)
-    ]
+    current_elements = elements_of(raw)
+    upcoming_raw = raw.get("upcoming")
+    upcoming_elements = elements_of(upcoming_raw)
 
     return Tariff(
         current_price=raw.get("currentPrice"),
-        currency=raw.get("currency") or costs.get("currency"),
-        valid_from=node.get("validFrom") or raw.get("validFrom"),
-        valid_to=node.get("validTo") or raw.get("validTo"),
-        price_elements=elements,
-        is_upcoming=is_upcoming,
+        currency=raw.get("currency"),
+        valid_from=raw.get("validFrom"),
+        valid_to=raw.get("validTo"),
+        price_elements=current_elements,
+        upcoming_valid_from=(upcoming_raw or {}).get("validFrom")
+        if isinstance(upcoming_raw, dict)
+        else None,
+        upcoming_valid_to=(upcoming_raw or {}).get("validTo")
+        if isinstance(upcoming_raw, dict)
+        else None,
+        upcoming_energy_price=_energy_price(upcoming_elements),
     )
 
 

@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .api import EnoteaAuthError, EnoteaClient, EnoteaConnectionError
+from .const import DEFAULT_BASE_URL
 from .coordinator import EnoteaConfigEntry, EnoteaCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnoteaConfigEntry) -> bo
     client = EnoteaClient(
         email=entry.data[CONF_EMAIL],
         password=entry.data[CONF_PASSWORD],
-        base_url=entry.data.get("base_url"),
+        base_url=DEFAULT_BASE_URL,
     )
 
     try:

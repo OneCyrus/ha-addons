@@ -6,11 +6,7 @@
         "description": "Sign in with the same email and password you use in the Enotea app.",
         "data": {
           "email": "Email",
-          "password": "Password",
-          "base_url": "API base URL"
-        },
-        "data_description": {
-          "base_url": "Only change this if Enotea support gave you a different endpoint."
+          "password": "Password"
         }
       }
     },
