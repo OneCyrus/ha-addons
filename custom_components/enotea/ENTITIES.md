@@ -48,8 +48,6 @@ produces `3 + 3N` entities, and there is one cable-lock switch per charger.
 | `<name> Cable lock` | switch | — | — |
 | `<name> Power` | sensor | `power` | kW |
 | `<name> Price per kWh` | sensor | — | CHF/kWh |
-| `<name> Upcoming price per kWh` | sensor | — | CHF/kWh |
-| `<name> Upcoming tariff valid from` | sensor | `date` | — |
 | `<name> Total energy` | sensor | `energy` | kWh |
 
 `Power` only appears when the API reports `powerActiveImport`. It converts watts to
@@ -61,23 +59,17 @@ kW.
 |---|---|
 | `session_fee` | flat per-session fee incl. VAT, if the tariff has one |
 | `valid_from` / `valid_to` | validity window of the current tariff |
-| `upcoming_energy_price` | the **next** tariff's energy price, if announced |
-| `upcoming_valid_from` / `upcoming_valid_to` | when that one starts and ends |
 | `price_elements` | raw breakdown: `type`, `price`, `unit`, `tax_percent` |
 
-The API returns two tariffs at once (current and next), so they are separate
-sensors. A rate that does not apply until next January must not drive today's cost
-calculation, and keeping them apart means the upcoming one can still be graphed and
-triggered on.
+There is no separate upcoming-tariff sensor. The live API returns
+`"upcoming": null` for an account with no successor tariff, and a sensor that is
+permanently `unknown` is noise. `tariffs.upcoming` is still parsed, so a successor
+can be exposed if the API ever starts publishing one.
 
-`Upcoming price per kWh` is `unknown` when the server announces no successor tariff.
-`Upcoming tariff valid from` parses the API's `DD.MM.YYYY` string into a real date,
-so it works in automations and on timelines. Attributes on that sensor: `valid_to`
-and `upcoming_price_per_kwh`.
-
-`Total energy` sums `consumptionKWH` across the charger's session history. It is a
-`total_increasing` counter suitable for the Energy dashboard. Because it needs a
-full history scan it refreshes every 6 hours, not on every poll.
+`Total energy` is the charger's own meter counter (`meterValue`, divided by 1000
+because the API reports watt-hours). It is the same number the app shows as the
+meter readout, and it is a `total_increasing` counter suitable for the Energy
+dashboard. It needs no extra request: the value arrives with every poll.
 
 ### Per socket (× N)
 
