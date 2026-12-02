@@ -104,7 +104,20 @@ not an API value. Do not treat it as a state.
   app reshapes them client-side, so the raw JSON differs from what it displays.
 
 
-## Tariff response shape (important)
+## Tariff response shape (from the OpenAPI spec — NOT yet captured live)
+
+> **Read this before trusting the block below.** No live tariff response has
+> ever been captured. The dump script requested `/chargers/{numeric id}/tariff`,
+> which 404s; the path needs `deviceId`. Every tariff call in the dump returned
+> `{"error": "Charger not found"}`, so the values here come from the published
+> schema plus the app's bytecode, not from a real payload. The numbers are
+> illustrative: do not cite them as verified.
+>
+> Consequence: "Upcoming price per kWh" and "Upcoming tariff valid from" have
+> never been observed populated. They are not proven broken, they are unproven.
+> The price sensor showing `0.36` is **not** this endpoint — it is the live
+> transaction's `pricePerUnitEnergy`, which carries no tax uplift (0.36 * 1.081
+> would be 0.389, and the sensor shows 0.36).
 
 The endpoint returns **two** tariffs, and the app renders them as a
 Current / Upcoming toggle (`prices:current`, `prices:upcoming` i18n keys):
