@@ -164,7 +164,7 @@ async def main() -> int:
     clock = _Clock()
     coord_mod.datetime = clock  # type: ignore[assignment]
 
-    # ---- 1. no session running: live + user must NOT be fetched every cycle ---
+    # ---- 1. /users/me must not be fetched every cycle ------------------------
     client = _CountingClient()
     coord = _fresh(client)
 
@@ -173,16 +173,21 @@ async def main() -> int:
         await coord._async_load_user()
         clock.advance(30)  # one coordinator cycle
 
-    # 10 cycles x 30 s = 5 minutes. Idle TTL is 60 s, so ~5 live checks.
-    print(f"10 cycles, idle session: live={client.calls['live']} user={client.calls['user']}")
-    assert client.calls["live"] <= 6, (
-        f"live endpoint polled {client.calls['live']}x over 10 idle cycles; "
-        f"with a {const_mod.LIVE_SESSION_IDLE_TTL.total_seconds():.0f}s TTL it should be ~5"
+    print(f"10 cycles: live={client.calls['live']} user={client.calls['user']}")
+    assert client.calls["user"] == 1, (
+        f"/users/me called {client.calls['user']}x over 10 cycles, expected 1"
     )
-    assert client.calls["live"] < 10, "idle session must not poll every cycle"
+
+    # ---- 2. /transactions/live must follow EVERY cycle, idle or not ----------
+    # It is the only source of live power and session energy, so it is never
+    # cached away: a session started in the app has to appear within one cycle.
+    assert client.calls["live"] == 10, (
+        f"live endpoint polled {client.calls['live']}x over 10 cycles; "
+        "it must follow every cycle regardless of whether a session is running"
+    )
     assert client.calls["user"] == 1, f"/users/me called {client.calls['user']}x, expected 1"
 
-    # ---- 2. session active: live must track every cycle ----------------------
+    # ---- 3. an active session behaves identically (no special casing) --------
     client2 = _CountingClient()
     client2.live_rows = [LIVE]
     coord2 = _fresh(client2)
@@ -190,30 +195,26 @@ async def main() -> int:
         await coord2._async_load_live_transactions()
         clock.advance(30)
     print(f"10 cycles, session active: live={client2.calls['live']}")
-    assert client2.calls["live"] == 10, (
-        f"active session polled {client2.calls['live']}x over 10 cycles; "
-        "live power comes only from this endpoint, so it must follow every cycle"
-    )
+    assert client2.calls["live"] == 10, client2.calls["live"]
 
     # ---- 3. the cadence constants say what the docs claim -------------------
     S = const_mod
     assert S.DEFAULT_SCAN_INTERVAL == timedelta(seconds=30), S.DEFAULT_SCAN_INTERVAL
     assert S.USER_INFO_TTL == timedelta(minutes=15), S.USER_INFO_TTL
     assert S.LIVE_SESSION_INTERVAL == S.DEFAULT_SCAN_INTERVAL, (
-        "an active session must refresh on the same cycle as /chargers"
+        "/transactions/live must refresh on the same cycle as /chargers"
     )
-    assert S.LIVE_SESSION_IDLE_TTL > S.LIVE_SESSION_INTERVAL
-    assert S.USER_INFO_TTL > S.LIVE_SESSION_IDLE_TTL
+    assert S.USER_INFO_TTL > S.LIVE_SESSION_INTERVAL
 
     # ---- 4. request-volume arithmetic --------------------------------------
     cycles_per_day = int(86400 / S.DEFAULT_SCAN_INTERVAL.total_seconds())
     before = cycles_per_day * 3
-    after = cycles_per_day * 1 + int(86400 / S.USER_INFO_TTL.total_seconds())
+    after = cycles_per_day * 2 + int(86400 / S.USER_INFO_TTL.total_seconds())
     print()
-    print(f"cycles/day            = {cycles_per_day}")
-    print(f"before (3 calls/cycle) = {before:,} requests/day")
-    print(f"after  (1 call/cycle + /users/me on its TTL) = {after:,} requests/day")
-    assert after < before * 0.5, (before, after)
+    print(f"cycles/day             = {cycles_per_day}")
+    print(f"before (3 calls/cycle)  = {before:,} requests/day")
+    print(f"after  (2/cycle + /users/me on its TTL) = {after:,} requests/day")
+    assert after < before, (before, after)
 
     print("\nALL POLLING TESTS PASSED")
     return 0

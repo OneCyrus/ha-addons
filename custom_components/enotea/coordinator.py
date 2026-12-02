@@ -25,8 +25,6 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     LIFETIME_REFRESH,
-    LIVE_SESSION_IDLE_TTL,
-    LIVE_SESSION_INTERVAL,
     STALE_STATUS_SECONDS,
     STATUS_CHARGING,
     STATUS_OFFLINE,
@@ -173,35 +171,21 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
         )
 
     async def _async_load_live_transactions(self) -> list[LiveTransaction]:
-        """Live sessions, at a cadence that matches whether one is running.
+        """Live sessions, every cycle.
 
-        The 30 s coordinator cycle owns /chargers only. This call moves on its
-        own timer because the app does not poll it at all -- it refetches when
-        a screen mounts. Polling it every cycle forever is wasted traffic when
-        nothing is charging.
+        This is the only endpoint carrying live power and session energy, so it
+        follows the same 30 s cadence as /chargers rather than a slower timer.
 
-        While a session is active it must follow the cycle, because power and
-        energy come only from this endpoint. When idle, a slow re-check is
-        enough to notice a session started elsewhere (e.g. in the app).
+        A failure here must not fail the whole update: /chargers already
+        succeeded and the rest of the entities are still good. Keep the last
+        value rather than blanking every power sensor.
         """
-        now = datetime.now(UTC)
-        cached = getattr(self, "_live_cache", None)
-        stamp = getattr(self, "_live_stamp", None)
-        active = bool(cached)
-
-        # An active session is polled every cycle; an idle one on the slow TTL.
-        ttl = LIVE_SESSION_INTERVAL if active else LIVE_SESSION_IDLE_TTL
-        if cached is not None and stamp is not None and (now - stamp) < ttl:
-            return cached
-
         try:
             rows = await self.client.async_get_live_transactions()
         except EnoteaConnectionError:
-            # Auxiliary: never fail the whole update over it.
-            return cached or []
+            return getattr(self, "_live_cache", None) or []
 
         self._live_cache = rows
-        self._live_stamp = now
         return rows
 
     async def _async_load_user(self) -> UserInfo | None:

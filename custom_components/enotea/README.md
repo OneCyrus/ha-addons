@@ -126,17 +126,20 @@ the same source the app reads; the app itself refreshes every 15 seconds, and
 this integration stays a little slower to be considerate on a shared production
 API.
 
-Everything else moves on the schedule it actually changes on, so nothing is
-fetched more often than it can change:
+Everything else moves on the schedule it actually changes on:
 
 | What | Refresh |
 |---|---|
-| Socket state, power, meter, session energy | 30 s |
-| Live session while charging | 30 s |
-| Live session while idle | once a minute, enough to notice a session started in the app |
+| Socket state, meter counter | 30 s |
+| Live session, power, session energy | 30 s |
 | Account balance and payment method | every 15 min |
 | Tariff and price | hourly |
 | Session history | every 6 h |
+
+Charging state and power are never slower than the app; a charge started or
+stopped in the app shows up here within half a minute, and the reverse is true.
+Only the account balance and the tariff are allowed to lag, because they change
+so rarely that a faster refresh would not tell you anything new.
 
 A charge started or stopped in the app typically shows up here within half a
 minute, and the reverse is true.

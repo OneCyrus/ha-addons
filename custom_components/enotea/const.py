@@ -19,18 +19,17 @@ DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
 MIN_SCAN_INTERVAL = timedelta(seconds=15)
 
-# The two auxiliary reads on the 30 s cycle are refreshed on their own slower
-# timers, because neither changes at charging speed:
+# /transactions/live follows the same 30 s cycle as /chargers, always -- not
+# only while a session is running. It carries the only source of live power and
+# session energy, and polling it unconditionally means a session started or
+# stopped anywhere shows up within one cycle.
 #
-#   /transactions/live  the app does not poll it at all (no pollingInterval on
-#                       any call site; it refetches on mount/focus). Poll it
-#                       while a session is actually running, otherwise cache.
-#   /users/me           balance and payment method move on the scale of days.
-#                       The app never polls it.
-LIVE_SESSION_INTERVAL = timedelta(seconds=30)   # only while a session is active
-# No session running: re-check once a minute. Not the 5-minute TTL /users/me
-# uses, because a session started in the app must become visible promptly.
-LIVE_SESSION_IDLE_TTL = timedelta(seconds=60)
+# (The app does not poll this endpoint at all; it refetches on screen focus.
+# 30 s flat is deliberate here so Home Assistant never lags the app.)
+LIVE_SESSION_INTERVAL = timedelta(seconds=30)
+
+# /users/me is the only read that moved off the fast cycle: balance and payment
+# method move on the scale of days, and the app never polls it.
 USER_INFO_TTL = timedelta(minutes=15)
 
 HISTORY_SCAN_INTERVAL = timedelta(minutes=15)
