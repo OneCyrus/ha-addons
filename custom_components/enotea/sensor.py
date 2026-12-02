@@ -1,4 +1,7 @@
-"""Sensor platform: per-socket state, power and session data."""
+"""Sensor platform: per-socket state, power, session and tariff data.
+
+Field shapes verified against the live API - see API-NOTES.md.
+"""
 
 from __future__ import annotations
 
@@ -118,6 +121,7 @@ class EnoteaSocketStateSensor(EnoteaSocketEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, charger, socket)
         self._attr_unique_id = f"{charger.device_id}_{socket.socket_id}_state"
+        self._attr_translation_placeholders = {"socket": socket.name or str(socket.socket_id)}
 
     @property
     def native_value(self) -> str | None:
@@ -245,16 +249,23 @@ class EnoteaPriceSensor(EnoteaChargerEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         tariff = self.coordinator.data.tariff(self._device_id)
-        if tariff is None:
-            return None
-        return tariff.energy_price_per_kwh
+        if tariff is not None and tariff.energy_price_per_kwh is not None:
+            return tariff.energy_price_per_kwh
+        # /chargers/{id}/tariff answers 404 "Charger not found" for this account,
+        # so fall back to the rate the charger is actually billing at, which the
+        # live and history payloads carry as pricePerUnitEnergy.
+        return self.coordinator.data.effective_price(self._device_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
         tariff = self.coordinator.data.tariff(self._device_id)
         if tariff is None:
-            return {}
+            price, source = self.coordinator.data.effective_price_with_source(
+                self._device_id
+            )
+            return {"price_source": source} if price is not None else {}
         return {
+            "price_source": "tariff",
             "session_fee": tariff.session_fee,
             "valid_from": tariff.valid_from,
             "valid_to": tariff.valid_to,
