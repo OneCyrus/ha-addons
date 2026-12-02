@@ -9,10 +9,30 @@ DOMAIN = "enotea"
 # Renaming the integration must never rewrite this hostname.
 DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
 
-# Live state is polled. The app itself uses 10-15 s; we stay conservative to be a
-# good citizen on a shared production API.
+# Live state is polled. /chargers is the only call that carries socket status,
+# power and meter values, so it sets the real update cadence.
+#
+# The app polls the same query every 15 s (disassembly of index.android.bundle:
+# useGetChargersQuery({pollingInterval: 15000})). We stay at 30 s deliberately,
+# to be a good citizen on a shared production API. Do not raise this to match
+# the app without a reason: it doubles request volume for no new information.
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
 MIN_SCAN_INTERVAL = timedelta(seconds=15)
+
+# The two auxiliary reads on the 30 s cycle are refreshed on their own slower
+# timers, because neither changes at charging speed:
+#
+#   /transactions/live  the app does not poll it at all (no pollingInterval on
+#                       any call site; it refetches on mount/focus). Poll it
+#                       while a session is actually running, otherwise cache.
+#   /users/me           balance and payment method move on the scale of days.
+#                       The app never polls it.
+LIVE_SESSION_INTERVAL = timedelta(seconds=30)   # only while a session is active
+# No session running: re-check once a minute. Not the 5-minute TTL /users/me
+# uses, because a session started in the app must become visible promptly.
+LIVE_SESSION_IDLE_TTL = timedelta(seconds=60)
+USER_INFO_TTL = timedelta(minutes=15)
+
 HISTORY_SCAN_INTERVAL = timedelta(minutes=15)
 
 # Tariffs change rarely; cache them for an hour.

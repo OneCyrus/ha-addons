@@ -25,10 +25,13 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     LIFETIME_REFRESH,
+    LIVE_SESSION_IDLE_TTL,
+    LIVE_SESSION_INTERVAL,
     STALE_STATUS_SECONDS,
     STATUS_CHARGING,
     STATUS_OFFLINE,
     TARIFF_TTL,
+    USER_INFO_TTL,
     WH_PER_KWH,
 )
 
@@ -149,17 +152,13 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
     async def _async_update_data(self) -> EnoteaData:
         try:
             chargers = await self.client.async_get_chargers()
-            live = await self.client.async_get_live_transactions()
-            try:
-                user = await self.client.async_get_user_me()
-            except EnoteaConnectionError:
-                # Account summary is auxiliary; do not fail the whole update.
-                user = None
         except EnoteaAuthError as err:
             raise UpdateFailed(f"Authentication failed: {err}") from err
         except EnoteaConnectionError as err:
             raise UpdateFailed(f"Could not reach enotea: {err}") from err
 
+        live = await self._async_load_live_transactions()
+        user = await self._async_load_user()
         tariffs = await self._async_load_tariffs(chargers)
         lifetime = await self._async_load_lifetime_energy(chargers)
         history = await self._async_load_history()
@@ -172,6 +171,64 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
             lifetime_kwh=lifetime,
             history=history,
         )
+
+    async def _async_load_live_transactions(self) -> list[LiveTransaction]:
+        """Live sessions, at a cadence that matches whether one is running.
+
+        The 30 s coordinator cycle owns /chargers only. This call moves on its
+        own timer because the app does not poll it at all -- it refetches when
+        a screen mounts. Polling it every cycle forever is wasted traffic when
+        nothing is charging.
+
+        While a session is active it must follow the cycle, because power and
+        energy come only from this endpoint. When idle, a slow re-check is
+        enough to notice a session started elsewhere (e.g. in the app).
+        """
+        now = datetime.now(UTC)
+        cached = getattr(self, "_live_cache", None)
+        stamp = getattr(self, "_live_stamp", None)
+        active = bool(cached)
+
+        # An active session is polled every cycle; an idle one on the slow TTL.
+        ttl = LIVE_SESSION_INTERVAL if active else LIVE_SESSION_IDLE_TTL
+        if cached is not None and stamp is not None and (now - stamp) < ttl:
+            return cached
+
+        try:
+            rows = await self.client.async_get_live_transactions()
+        except EnoteaConnectionError:
+            # Auxiliary: never fail the whole update over it.
+            return cached or []
+
+        self._live_cache = rows
+        self._live_stamp = now
+        return rows
+
+    async def _async_load_user(self) -> UserInfo | None:
+        """Account summary, refreshed on a slow timer.
+
+        Balance and payment-method state change on the scale of days, and the
+        app never polls this endpoint. Hitting it every 30 s cost 2,880
+        requests a day for data that was almost always identical.
+        """
+        now = datetime.now(UTC)
+        cached = getattr(self, "_user_cache", None)
+        stamp = getattr(self, "_user_stamp", None)
+        # Check the stamp, not the value: a successful call that returns no
+        # account data is still a fresh answer and must not be refetched every
+        # cycle. Only "never fetched" leaves the stamp unset.
+        if stamp is not None and (now - stamp) < USER_INFO_TTL:
+            return cached
+
+        try:
+            user = await self.client.async_get_user_me()
+        except (EnoteaConnectionError, EnoteaError):
+            # Account summary is auxiliary; do not fail the whole update.
+            return cached
+
+        self._user_cache = user
+        self._user_stamp = now
+        return user
 
     async def _async_load_history(self) -> list[HistoryTransaction]:
         """Recent session history, used as a price fallback.
