@@ -29,6 +29,8 @@ from .const import (
     STATUS_CHARGING,
     STATUS_OFFLINE,
     TARIFF_TTL,
+    USER_INFO_TTL,
+    WH_PER_KWH,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -148,17 +150,13 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
     async def _async_update_data(self) -> EnoteaData:
         try:
             chargers = await self.client.async_get_chargers()
-            live = await self.client.async_get_live_transactions()
-            try:
-                user = await self.client.async_get_user_me()
-            except EnoteaConnectionError:
-                # Account summary is auxiliary; do not fail the whole update.
-                user = None
         except EnoteaAuthError as err:
             raise UpdateFailed(f"Authentication failed: {err}") from err
         except EnoteaConnectionError as err:
             raise UpdateFailed(f"Could not reach enotea: {err}") from err
 
+        live = await self._async_load_live_transactions()
+        user = await self._async_load_user()
         tariffs = await self._async_load_tariffs(chargers)
         lifetime = await self._async_load_lifetime_energy(chargers)
         history = await self._async_load_history()
@@ -171,6 +169,50 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
             lifetime_kwh=lifetime,
             history=history,
         )
+
+    async def _async_load_live_transactions(self) -> list[LiveTransaction]:
+        """Live sessions, every cycle.
+
+        This is the only endpoint carrying live power and session energy, so it
+        follows the same 30 s cadence as /chargers rather than a slower timer.
+
+        A failure here must not fail the whole update: /chargers already
+        succeeded and the rest of the entities are still good. Keep the last
+        value rather than blanking every power sensor.
+        """
+        try:
+            rows = await self.client.async_get_live_transactions()
+        except EnoteaConnectionError:
+            return getattr(self, "_live_cache", None) or []
+
+        self._live_cache = rows
+        return rows
+
+    async def _async_load_user(self) -> UserInfo | None:
+        """Account summary, refreshed on a slow timer.
+
+        Balance and payment-method state change on the scale of days, and the
+        app never polls this endpoint. Hitting it every 30 s cost 2,880
+        requests a day for data that was almost always identical.
+        """
+        now = datetime.now(UTC)
+        cached = getattr(self, "_user_cache", None)
+        stamp = getattr(self, "_user_stamp", None)
+        # Check the stamp, not the value: a successful call that returns no
+        # account data is still a fresh answer and must not be refetched every
+        # cycle. Only "never fetched" leaves the stamp unset.
+        if stamp is not None and (now - stamp) < USER_INFO_TTL:
+            return cached
+
+        try:
+            user = await self.client.async_get_user_me()
+        except (EnoteaConnectionError, EnoteaError):
+            # Account summary is auxiliary; do not fail the whole update.
+            return cached
+
+        self._user_cache = user
+        self._user_stamp = now
+        return user
 
     async def _async_load_history(self) -> list[HistoryTransaction]:
         """Recent session history, used as a price fallback.
@@ -237,11 +279,30 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
     async def _async_load_lifetime_energy(
         self, chargers: list[Charger]
     ) -> dict[str, float]:
-        """Lifetime energy per charger.
+        """Lifetime energy per charger, in kWh.
 
         Prefers the charger's own meter counter, which is the authoritative
-        figure and needs no history scan. Verified live the payload carries
-        ``meterValueRelative`` (kWh since commissioning) and ``meterValue``.
+        figure and needs no history scan.
+
+        Two things were wrong here, both caught only by a second live capture:
+
+        1. **Unit.** Every meter field is watt-hours, not kWh:
+             meterValue 7182105.3 Wh -> 7182.105 kWh  (app shows 7182.1)
+
+        2. **Meaning.** ``meterValueRelative`` is NOT the lifetime counter. It
+           is exactly ``meterValue - lastStartMeter``: a per-session delta.
+           Right after a session ends ``lastStartMeter`` can be above
+           ``meterValue``, making it negative. Captured live:
+
+             meterValue         7182105.317  Wh
+             lastStartMeter     7182487.0
+             meterValueRelative    -381.6827 Wh   -> -0.382 kWh
+
+           So an earlier version of this function reported a TOTAL_INCREASING
+           energy sensor as -0.382 kWh.
+
+        ``meterValue`` is the only absolute counter, so it is the only correct
+        source for a lifetime total.
 
         Falls back to summing the session history only when the meter is
         absent -- that sum is NOT the lifetime total, because the API pages
@@ -252,9 +313,18 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
 
         use_history: list[Charger] = []
         for charger in chargers:
-            if charger.meter_value_relative is not None:
+            # meterValue is the absolute meter counter: 7182105.3 Wh is the
+            # app's "7182.1 kWh". This is the total, and the only field that is.
+            #
+            # Do NOT use meterValueRelative. Despite the name it is not a
+            # lifetime total: it is exactly meterValue - lastStartMeter, i.e. a
+            # per-session delta. Once a session ends lastStartMeter can exceed
+            # meterValue, making it NEGATIVE (captured live: -381.68 Wh right
+            # after a session finished). Feeding it to a TOTAL_INCREASING energy
+            # sensor is wrong twice over, in unit and in meaning.
+            if charger.meter_value is not None:
                 lifetime[charger.device_id] = round(
-                    float(charger.meter_value_relative), 3
+                    float(charger.meter_value) / WH_PER_KWH, 3
                 )
             else:
                 use_history.append(charger)

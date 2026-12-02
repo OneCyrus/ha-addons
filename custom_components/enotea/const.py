@@ -9,16 +9,39 @@ DOMAIN = "enotea"
 # Renaming the integration must never rewrite this hostname.
 DEFAULT_BASE_URL = "https://backoffice.mygrid.services/api"
 
-# Live state is polled. The app itself uses 10-15 s; we stay conservative to be a
-# good citizen on a shared production API.
+# Live state is polled. /chargers is the only call that carries socket status,
+# power and meter values, so it sets the real update cadence.
+#
+# The app polls the same query every 15 s (disassembly of index.android.bundle:
+# useGetChargersQuery({pollingInterval: 15000})). We stay at 30 s deliberately,
+# to be a good citizen on a shared production API. Do not raise this to match
+# the app without a reason: it doubles request volume for no new information.
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
 MIN_SCAN_INTERVAL = timedelta(seconds=15)
+
+# /transactions/live follows the same 30 s cycle as /chargers, always -- not
+# only while a session is running. It carries the only source of live power and
+# session energy, and polling it unconditionally means a session started or
+# stopped anywhere shows up within one cycle.
+#
+# (The app does not poll this endpoint at all; it refetches on screen focus.
+# 30 s flat is deliberate here so Home Assistant never lags the app.)
+LIVE_SESSION_INTERVAL = timedelta(seconds=30)
+
+# /users/me is the only read that moved off the fast cycle: balance and payment
+# method move on the scale of days, and the app never polls it.
+USER_INFO_TTL = timedelta(minutes=15)
+
 HISTORY_SCAN_INTERVAL = timedelta(minutes=15)
 
 # Tariffs change rarely; cache them for an hour.
 TARIFF_TTL = timedelta(hours=1)
 # Lifetime energy needs a full history scan; refresh it every 6 hours.
 LIFETIME_REFRESH = timedelta(hours=6)
+
+# The API's meter counters are watt-hours; Home Assistant energy sensors report
+# kWh. Verified live: meterValue 7182105.3 Wh is the app's 7182.1 kWh.
+WH_PER_KWH = 1000.0
 
 # The app allows 15 s for a command to take effect before giving up.
 COMMAND_TIMEOUT = 15
@@ -54,7 +77,13 @@ SOCKET_STATUSES: tuple[str, ...] = (
 )
 
 # States in which a START_CHARGING command may be accepted.
-STARTABLE_STATES = frozenset({STATUS_AVAILABLE})
+#
+# STATUS_FINISHING belongs here. After a STOP_CHARGING the charger reports
+# "Finishing" while it winds the session down, and it stays there for a while.
+# Requiring "Available" disabled the Start button for the whole of that window
+# even though the app still offers Start, leaving the user unable to restart
+# charging. "Finishing" means the socket is free, so starting is valid.
+STARTABLE_STATES = frozenset({STATUS_AVAILABLE, STATUS_FINISHING})
 # States in which a STOP_CHARGING command makes sense.
 STOPPABLE_STATES = frozenset(
     {STATUS_CHARGING, STATUS_PREPARING, STATUS_SUSPENDED_CAR, STATUS_SUSPENDED_CHARGER}

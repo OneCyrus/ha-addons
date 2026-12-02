@@ -17,15 +17,37 @@ Per charging station (`device`), and per socket:
 | `sensor.*_session_energy` | energy | kWh delivered by the running session. `unknown` when idle. |
 | `sensor.*_power` | power | Live draw in kW (from `powerActiveImport`, reported in watts). |
 | `sensor.*_max_power` | power | Rated socket capacity. |
-| `sensor.*_upcoming_price_per_kwh` | monetary | The **next** tariff's price, so you can graph and act on it before it takes effect. `unknown` when no successor is announced. |
-| `sensor.*_upcoming_valid_from` | date | Date the next tariff starts. Parsed to a real date for automations. |
-| `sensor.*_price_per_kwh` | monetary | **Current** energy price incl. VAT. Attributes carry the session fee, the validity window, the full price-element breakdown, and the announced **upcoming** tariff (`upcoming_energy_price`, `upcoming_valid_from`). |
-| `sensor.*_total_energy` | energy | Lifetime kWh summed from session history. Refreshed every 6 h. |
+| `sensor.*_price_per_kwh` | monetary | Energy price per kWh, VAT included — the rate your invoices are actually billed at. Attributes carry the session fee, the validity window and the full price-element breakdown. |
+| `sensor.*_total_energy` | energy | The charger's lifetime meter, the same number the app shows as the meter counter readout. Updates with every poll; no extra request. |
 | `binary_sensor.*_charging` | battery charging | On while the socket is actively charging. |
 | `binary_sensor.*_cable_connected` | plug | On while a vehicle is connected. |
-| `button.*_start_charging` | button | Only available when the socket is startable. |
+| `button.*_start_charging` | button | Only available when the socket is startable — the same moments the app offers Start. |
 | `button.*_stop_charging` | button | Only available while a session can be stopped. |
 | `switch.*_cable_lock` | switch | Locks the cable to the charger. See caveat below. |
+
+## How this compares to the app
+
+The integration uses the same account and the same API as the Enotea app, so the
+two numbers always agree. Where the app shows something, you get an entity for
+it:
+
+| In the Enotea app | Here |
+|---|---|
+| Socket status ("Available", "Charging", …) | `sensor.*_state` |
+| Plugged in / charging indicators | `binary_sensor.*_cable_connected`, `binary_sensor.*_charging` |
+| Current power and session energy | `sensor.*_power`, `sensor.*_session_energy` |
+| Meter counter (e.g. `7182.1 kWh`) | `sensor.*_total_energy` |
+| Price per kWh | `sensor.*_price_per_kwh` |
+| Start / Stop buttons | `button.*_start_charging`, `button.*_stop_charging` |
+| Cable lock | `switch.*_cable_lock` |
+
+Two things work differently by design:
+
+- **Everything is a Home Assistant entity**, so it can be graphed, kept in the
+  recorder, and used in automations — the app shows the present, this keeps the
+  history.
+- **The meter counter is a proper energy sensor**, so it works with the Energy
+  dashboard and `TOTAL_INCREASING` statistics.
 
 ## Installation
 
@@ -64,12 +86,27 @@ Worth knowing:
   integration treats a status older than 60 s on a disconnected charger as
   `Offline` regardless. Entities also go unavailable when `activeConnection` is false.
 
-## Entities only appear when they make sense
+## Buttons appear when the app would show them
 
-The start button is only available in `Available`; the stop button only in
-`Charging` / `Preparing` / `Suspended*`. This mirrors the app's own
-`canStartCharging` / `canStopCharging` guards and stops you firing commands that
-would be refused.
+The integration follows the same rules as the Enotea app, so the two never
+disagree about what is possible:
+
+| Socket state | Start | Stop |
+|---|---|---|
+| `Available` | yes | — |
+| `Finishing` | yes | — |
+| `Charging` | — | yes |
+| `Preparing` | — | yes |
+| `SuspendedCAR` / `SuspendedCHARGER` | — | yes |
+| `Offline` / `Unavailable` / `Error` / `Unknown` | — | — |
+
+`Finishing` is worth calling out: after you stop a session the charger reports
+`Finishing` while it winds down, and the app still offers Start there because the
+socket is free. The integration does the same, so pressing Stop never leaves you
+waiting for the charger to settle before you can start again.
+
+If a button is greyed out, that action is genuinely not possible in the current
+state — it is not a fault.
 
 ## Charging can be refused for billing reasons
 
@@ -80,15 +117,37 @@ surfaces that as a specific message rather than a generic failure:
 > Enotea refused the command: no payment method on the account. Add a card in the
 > Enotea app first.
 
-## Caveats
+## How fresh the data is
 
-- **Polling**: every 30 s by default. The app itself uses 10–15 s; this is a shared
-  production API, so be considerate. Adjust `update_interval` in
-  `custom_components/enotea/const.py` if you need it tighter (minimum 15 s).
+Charging state, power and meter readings refresh **every 30 seconds**. That is
+the same source the app reads; the app itself refreshes every 15 seconds, and
+this integration stays a little slower to be considerate on a shared production
+API.
+
+Everything else moves on the schedule it actually changes on:
+
+| What | Refresh |
+|---|---|
+| Socket state, meter counter | 30 s |
+| Live session, power, session energy | 30 s |
+| Account balance and payment method | every 15 min |
+| Tariff and price | hourly |
+| Session history | every 6 h |
+
+Charging state and power are never slower than the app; a charge started or
+stopped in the app shows up here within half a minute, and the reverse is true.
+Only the account balance and the tariff are allowed to lag, because they change
+so rarely that a faster refresh would not tell you anything new.
+
+A charge started or stopped in the app typically shows up here within half a
+minute, and the reverse is true.
+
+## Caveats
 - **Cable lock has no read endpoint.** The switch tracks what it last wrote and
   restores across restarts, but it will not notice a lock set from the mobile app.
 - **Commands take up to 15 s** to be reflected in state. That is the app's own
   budget; the entity refreshes after the command and settles on the next poll.
+  Because polling is every 30 s, a command's effect can take one poll to appear.
 - **API key not needed**, but the integration is unofficial and the endpoints were
   derived from the shipped app. See `API-NOTES.md`.
 
