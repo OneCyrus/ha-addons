@@ -285,6 +285,22 @@ async def main() -> int:
     # meter is the lifetime counter, not a history sum
     assert c.meter_value_relative == 17871.317318603396, c.meter_value_relative
 
+    # --- unit regression: the meter counters are WATT-hours, sensors report kWh ---
+    # Asserting the raw field above is what let the 1000x bug through. Assert the
+    # number that actually reaches the sensor instead.
+    from enotea.const import WH_PER_KWH
+
+    assert WH_PER_KWH == 1000.0
+    # 7182105.3 Wh is the app's 7182.1 kWh absolute counter
+    assert round(c.meter_value / WH_PER_KWH, 1) == 7182.1, c.meter_value / WH_PER_KWH
+    # meterValueRelative is the counter since the session started, also Wh:
+    # 17871.3 Wh -> 17.87 kWh, which is the live transaction's consumptionKWH (17.9)
+    session_kwh = round(c.meter_value_relative / WH_PER_KWH, 3)
+    assert session_kwh == 17.871, session_kwh
+    assert abs(session_kwh - 17.9) < 0.05, session_kwh
+    # and it is exactly meterValue minus lastStartMeter, so no mixed units
+    assert abs((c.meter_value - c.last_start_meter) - c.meter_value_relative) < 1e-6
+
     # tariff is requested by deviceId, never the numeric id (which 404s live)
     await client.async_get_charger_tariff("zpr211487")
     tariff_calls = [u for u in REQUESTED if "/tariff" in u]

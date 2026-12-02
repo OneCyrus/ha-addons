@@ -5,7 +5,7 @@ Field shapes verified against the live API - see API-NOTES.md.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import ClassVar
 
 from homeassistant.components.sensor import (
@@ -29,11 +29,32 @@ from .entity import EnoteaChargerEntity, EnoteaSocketEntity
 _API_DATE_FORMATS = ("%d.%m.%Y", "%Y-%m-%d", "%d.%m.%y")
 
 
-def _parse_api_date(value: str | None) -> date | None:
-    """Parse an API date string into a date, or None when absent/unparseable."""
-    if not value:
+def _parse_api_date(value: str | float | None) -> date | None:
+    """Parse an API date into a date, or None when absent/unparseable.
+
+    The published schema types ``validFrom``/``validTo`` as **unix integers**,
+    but some responses carry ``DD.MM.YYYY`` strings. Handle both: treating an
+    int as a string would make the date sensor silently empty forever, which is
+    indistinguishable from "no upcoming tariff".
+    """
+    if value is None or value == "":
         return None
-    text = value.strip()
+
+    # unix timestamp (seconds). Guard against milliseconds, which would
+    # otherwise parse to a year ~50000 and blow up the sensor.
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        seconds = float(value)
+        if seconds > 1e11:
+            seconds /= 1000.0
+        try:
+            return datetime.fromtimestamp(seconds, UTC).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    text = str(value).strip()
+    # a numeric string is still a unix timestamp
+    if text.isdigit():
+        return _parse_api_date(int(text))
     for fmt in _API_DATE_FORMATS:
         try:
             return datetime.strptime(text, fmt).date()

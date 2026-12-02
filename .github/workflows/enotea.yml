@@ -79,6 +79,8 @@ jobs:
           PY
       - name: Smoke tests
         run: python tests/smoke_test.py
+      - name: Coordinator tests
+        run: python tests/coordinator_test.py
       - name: Config flow tests
         run: python tests/config_flow_test.py
       - name: Entity listing builds

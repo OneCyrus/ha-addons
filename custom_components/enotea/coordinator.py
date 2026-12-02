@@ -29,6 +29,7 @@ from .const import (
     STATUS_CHARGING,
     STATUS_OFFLINE,
     TARIFF_TTL,
+    WH_PER_KWH,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -237,11 +238,21 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
     async def _async_load_lifetime_energy(
         self, chargers: list[Charger]
     ) -> dict[str, float]:
-        """Lifetime energy per charger.
+        """Lifetime energy per charger, in kWh.
 
         Prefers the charger's own meter counter, which is the authoritative
-        figure and needs no history scan. Verified live the payload carries
-        ``meterValueRelative`` (kWh since commissioning) and ``meterValue``.
+        figure and needs no history scan.
+
+        Units, verified live (two independent checks):
+
+          meterValue         7182105.3  Wh  -> 7182.1 kWh   (app shows 7182.1)
+          meterValueRelative   17871.3  Wh  ->   17.87 kWh  (live session 17.9)
+          meterValue - lastStartMeter = meterValueRelative  (exact)
+
+        So **all** meter fields are watt-hours while this integration reports
+        kWh; divide by 1000. They are not mixed units -- an earlier version read
+        ``meterValueRelative`` as kWh, which read 17871.3 and matched the wrong
+        counter by coincidence.
 
         Falls back to summing the session history only when the meter is
         absent -- that sum is NOT the lifetime total, because the API pages
@@ -254,7 +265,7 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
         for charger in chargers:
             if charger.meter_value_relative is not None:
                 lifetime[charger.device_id] = round(
-                    float(charger.meter_value_relative), 3
+                    float(charger.meter_value_relative) / WH_PER_KWH, 3
                 )
             else:
                 use_history.append(charger)

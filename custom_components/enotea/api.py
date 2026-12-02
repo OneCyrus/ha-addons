@@ -533,6 +533,21 @@ def _energy_price(elements: list[PriceElement]) -> float | None:
     return None
 
 
+def _first_present(node: dict[str, Any], *keys: str) -> Any:
+    """Return the first key that is present and not None.
+
+    The tariff payload is inconsistent about date keys: the published schema
+    types ``validFrom``/``validTo`` as unix integers, while some responses carry
+    preformatted ``DD.MM.YYYY`` strings. Callers handle both, so this only
+    normalises "absent" to None instead of inventing a value.
+    """
+    for key in keys:
+        value = node.get(key)
+        if value is not None:
+            return value
+    return None
+
+
 def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
     """Parse the tariff payload.
 
@@ -564,12 +579,14 @@ def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
         valid_from=raw.get("validFrom"),
         valid_to=raw.get("validTo"),
         price_elements=current_elements,
-        upcoming_valid_from=(upcoming_raw or {}).get("validFrom")
-        if isinstance(upcoming_raw, dict)
-        else None,
-        upcoming_valid_to=(upcoming_raw or {}).get("validTo")
-        if isinstance(upcoming_raw, dict)
-        else None,
+        upcoming_valid_from=_first_present(
+            (upcoming_raw or {}) if isinstance(upcoming_raw, dict) else {},
+            "validFrom",
+        ),
+        upcoming_valid_to=_first_present(
+            (upcoming_raw or {}) if isinstance(upcoming_raw, dict) else {},
+            "validTo",
+        ),
         upcoming_energy_price=_energy_price(upcoming_elements),
     )
 

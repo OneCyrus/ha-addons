@@ -20,6 +20,10 @@ TARIFF_TTL = timedelta(hours=1)
 # Lifetime energy needs a full history scan; refresh it every 6 hours.
 LIFETIME_REFRESH = timedelta(hours=6)
 
+# The API's meter counters are watt-hours; Home Assistant energy sensors report
+# kWh. Verified live: meterValue 7182105.3 Wh is the app's 7182.1 kWh.
+WH_PER_KWH = 1000.0
+
 # The app allows 15 s for a command to take effect before giving up.
 COMMAND_TIMEOUT = 15
 

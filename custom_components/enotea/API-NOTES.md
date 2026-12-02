@@ -183,9 +183,24 @@ The numeric `id` (1904) is rejected. The path takes the **`deviceId`**.
  "lastStartMeter": 7164234.0}
 ```
 
-`meterValueRelative` is kWh since commissioning — the authoritative lifetime
-counter. Summing `/transactions/history` is **not** a substitute: that endpoint
-pages 20 rows at a time and old sessions become unreachable.
+**Both meter counters are in watt-hours, not kWh.** Verify before trusting a
+field name again — this note previously claimed ``meterValueRelative`` was
+already kWh, which made the Total energy sensor read exactly 1000x too high.
+
+- `meterValue` is the absolute meter counter: 7182105.3 Wh = **7182.1 kWh**.
+  That is the number the app displays as "Zähler 7182.1 kWh".
+- `meterValueRelative` is the counter since the current session started:
+  17871.3 Wh = **17.87 kWh**, matching that transaction's `consumptionKWH`
+  of 17.9. It is also exactly `meterValue - lastStartMeter`.
+
+Two decimal-plane coincidences made the wrong reading look right: 17871.3 Wh
+read as kWh is near the 7182.1 figure's magnitude, and the raw number happened
+to be close to the app's *other* counter. The self-consistency check
+(`meterValue - lastStartMeter == meterValueRelative`) is what proves they share
+a unit.
+
+Summing `/transactions/history` is **not** a substitute for the meter: that
+endpoint pages 20 rows at a time and old sessions become unreachable.
 
 ### `/transactions/history` is a paginated envelope
 
