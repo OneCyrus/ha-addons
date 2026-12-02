@@ -58,7 +58,13 @@ SOCKET_STATUSES: tuple[str, ...] = (
 )
 
 # States in which a START_CHARGING command may be accepted.
-STARTABLE_STATES = frozenset({STATUS_AVAILABLE})
+#
+# STATUS_FINISHING belongs here. After a STOP_CHARGING the charger reports
+# "Finishing" while it winds the session down, and it stays there for a while.
+# Requiring "Available" disabled the Start button for the whole of that window
+# even though the app still offers Start, leaving the user unable to restart
+# charging. "Finishing" means the socket is free, so starting is valid.
+STARTABLE_STATES = frozenset({STATUS_AVAILABLE, STATUS_FINISHING})
 # States in which a STOP_CHARGING command makes sense.
 STOPPABLE_STATES = frozenset(
     {STATUS_CHARGING, STATUS_PREPARING, STATUS_SUSPENDED_CAR, STATUS_SUSPENDED_CHARGER}
