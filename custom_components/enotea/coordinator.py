@@ -16,6 +16,7 @@ from .api import (
     EnoteaClient,
     EnoteaConnectionError,
     EnoteaError,
+    HistoryTransaction,
     LiveTransaction,
     Tariff,
     UserInfo,
@@ -46,6 +47,7 @@ class EnoteaData:
     user: UserInfo | None = None
     tariffs: dict[str, Tariff] = field(default_factory=dict)
     lifetime_kwh: dict[str, float] = field(default_factory=dict)
+    history: list[HistoryTransaction] = field(default_factory=list)
 
     def charger(self, device_id: str) -> Charger | None:
         """Return a charger by its device id."""
@@ -59,16 +61,54 @@ class EnoteaData:
         return self.tariffs.get(device_id)
 
     def lifetime_energy(self, device_id: str) -> float | None:
-        """Return the summed lifetime energy for a charger, if known."""
+        """Return the lifetime energy for a charger, if known."""
         return self.lifetime_kwh.get(device_id)
+
+    def effective_price_with_source(self, device_id: str) -> tuple[float | None, str]:
+        """Best known energy price, with where it came from.
+
+        Preference order:
+          1. the charger's tariff (authoritative, includes tax)
+          2. the per-unit price on a running session
+          3. the per-unit price on the most recent completed session
+        """
+        tariff = self.tariffs.get(device_id)
+        if tariff is not None and tariff.energy_price_per_kwh is not None:
+            return tariff.energy_price_per_kwh, "tariff"
+
+        live = self.live_for(device_id)
+        if live is not None:
+            price = live.raw.get("pricePerUnitEnergy")
+            if price is not None:
+                return round(float(price), 4), "live transaction"
+
+        for tx in self.history:
+            if tx.charger_id != device_id or tx.price_per_unit_energy is None:
+                continue
+            return round(float(tx.price_per_unit_energy), 4), "last transaction"
+
+        return None, "unknown"
+
+    def effective_price(self, device_id: str) -> float | None:
+        """Best known energy price for a charger."""
+        return self.effective_price_with_source(device_id)[0]
 
     def live_for(self, device_id: str, socket_id: int | None = None) -> LiveTransaction | None:
         """Return the running transaction for a charger/socket, if any."""
         for tx in self.live:
             if tx.charger_id != device_id:
                 continue
-            if socket_id is None or tx.socket in (None, str(socket_id)):
-                return tx
+            # socket_id is an int in the real payload; compare numerically so a
+            # string "1" from the charger still matches int 1 from live data.
+            if socket_id is None or tx.socket_id is None:
+                if socket_id is None:
+                    return tx
+                continue
+            try:
+                if int(tx.socket_id) == int(socket_id):
+                    return tx
+            except (TypeError, ValueError):
+                continue
         return None
 
 
@@ -121,6 +161,7 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
 
         tariffs = await self._async_load_tariffs(chargers)
         lifetime = await self._async_load_lifetime_energy(chargers)
+        history = await self._async_load_history()
 
         return EnoteaData(
             chargers=chargers,
@@ -128,7 +169,27 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
             user=user,
             tariffs=tariffs,
             lifetime_kwh=lifetime,
+            history=history,
         )
+
+    async def _async_load_history(self) -> list[HistoryTransaction]:
+        """Recent session history, used as a price fallback.
+
+        Only the first page is fetched: enough to learn the current rate when
+        the tariff endpoint is unavailable. A full scan is not needed for that.
+        """
+        cached = getattr(self, "_history_cache", None)
+        stamp = getattr(self, "_history_stamp", None)
+        now = datetime.now(UTC)
+        if cached is not None and stamp is not None and (now - stamp) < LIFETIME_REFRESH:
+            return cached
+        try:
+            rows = await self.client.async_get_transaction_history(max_pages=1)
+        except (EnoteaError, EnoteaConnectionError):
+            return cached or []
+        self._history_cache = rows
+        self._history_stamp = now
+        return rows
 
     async def _async_load_tariffs(
         self, chargers: list[Charger]
@@ -156,7 +217,9 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
                 tariffs[charger.device_id] = cached
                 continue
             try:
-                tariff = await self.client.async_get_charger_tariff(charger.id)
+                # The endpoint expects the DEVICE ID. Passing the numeric id returns
+                # 404 {"error": "Charger not found"} -- confirmed on live data.
+                tariff = await self.client.async_get_charger_tariff(charger.device_id)
             except EnoteaError:
                 # A missing tariff is not fatal; keep any previous value.
                 if cached is not None:
@@ -174,29 +237,56 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
     async def _async_load_lifetime_energy(
         self, chargers: list[Charger]
     ) -> dict[str, float]:
-        """Sum historical session energy per charger.
+        """Lifetime energy per charger.
 
-        Used by the total-energy sensor. This is a full history scan, so it runs
-        on a slow cadence (LIFETIME_REFRESH) and its result is cached.
+        Prefers the charger's own meter counter, which is the authoritative
+        figure and needs no history scan. Verified live the payload carries
+        ``meterValueRelative`` (kWh since commissioning) and ``meterValue``.
+
+        Falls back to summing the session history only when the meter is
+        absent -- that sum is NOT the lifetime total, because the API pages
+        history 20 rows at a time and old sessions drop out of reach.
         """
         now = datetime.now(UTC)
+        lifetime: dict[str, float] = {}
+
+        use_history: list[Charger] = []
+        for charger in chargers:
+            if charger.meter_value_relative is not None:
+                lifetime[charger.device_id] = round(
+                    float(charger.meter_value_relative), 3
+                )
+            else:
+                use_history.append(charger)
+
+        if not use_history:
+            return lifetime
+
         cached = getattr(self, "_lifetime_cache", {})
         stamp = getattr(self, "_lifetime_stamp", None)
-
         if stamp is not None and (now - stamp) < LIFETIME_REFRESH and cached:
-            return cached
+            for charger in use_history:
+                if charger.device_id in cached:
+                    lifetime[charger.device_id] = cached[charger.device_id]
+            return lifetime
 
-        totals: dict[str, float] = {}
+        totals = dict(cached)
         try:
             for tx in await self.client.async_get_transaction_history():
                 if not tx.charger_id or tx.energy_kwh is None:
                     continue
                 totals[tx.charger_id] = totals.get(tx.charger_id, 0.0) + tx.energy_kwh
         except (EnoteaError, EnoteaConnectionError):
-            return cached
+            pass
+        else:
+            self._lifetime_cache = totals
+            self._lifetime_stamp = now
 
-        self._lifetime_cache = totals
-        self._lifetime_stamp = now
+        for charger in use_history:
+            if charger.device_id in totals:
+                lifetime[charger.device_id] = round(totals[charger.device_id], 3)
+
+        return lifetime
         return totals
 
     @property

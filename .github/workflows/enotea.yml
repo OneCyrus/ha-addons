@@ -1,4 +1,4 @@
-name: mygrid integration
+name: enotea integration
 
 on:
   push:
@@ -6,13 +6,14 @@ on:
       - "custom_components/enotea/**"
       - "tests/**"
       - "hacs.json"
-      - ".github/workflows/mygrid.yml"
+      - ".github/workflows/enotea.yml"
   pull_request:
     paths:
       - "custom_components/enotea/**"
       - "tests/**"
       - "hacs.json"
-      - ".github/workflows/mygrid.yml"
+      - ".github/workflows/enotea.yml"
+  workflow_dispatch:
 
 jobs:
   lint:
@@ -20,17 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install ruff
         run: pip install ruff
-
       - name: Ruff
         run: ruff check custom_components/enotea tests
-
       - name: Validate JSON
         run: |
           python - <<'PY'
@@ -44,11 +41,9 @@ jobs:
               except Exception as exc:
                   bad.append(f"{f}: {exc}")
           if bad:
-              print("\n".join(bad))
-              sys.exit(1)
+              print("\n".join(bad)); sys.exit(1)
           print(f"{len(files)} JSON files valid")
           PY
-
       - name: strings.json matches translations/en.json
         run: |
           python - <<'PY'
@@ -57,17 +52,35 @@ jobs:
           a = json.loads((base / "strings.json").read_text())
           b = json.loads((base / "translations" / "en.json").read_text())
           if a != b:
-              print("strings.json and translations/en.json differ")
-              sys.exit(1)
+              print("strings.json and translations/en.json differ"); sys.exit(1)
           print("translation sources in sync")
           PY
-
+      - name: Brand assets present and correctly sized
+        run: |
+          python - <<'PY'
+          import struct, pathlib, sys
+          base = pathlib.Path("custom_components/enotea/brand")
+          missing = []
+          for name, expect in (("icon.png", 256), ("icon@2x.png", 512)):
+              f = base / name
+              if not f.exists():
+                  missing.append(str(f)); continue
+              d = f.read_bytes()
+              if d[:8] != b"\x89PNG\r\n\x1a\n":
+                  missing.append(f"{f}: not a PNG"); continue
+              w, h = struct.unpack(">II", d[16:24])
+              if (w, h) != (expect, expect):
+                  missing.append(f"{f}: {w}x{h}, expected {expect}x{expect}")
+              if d[25] != 6:
+                  missing.append(f"{f}: not RGBA (transparency expected)")
+          if missing:
+              print("\n".join(missing)); sys.exit(1)
+          print("brand assets OK")
+          PY
       - name: Smoke tests
         run: python tests/smoke_test.py
-
       - name: Config flow tests
         run: python tests/config_flow_test.py
-
       - name: Entity listing builds
         run: python tests/list_entities.py > /dev/null
 
@@ -79,5 +92,4 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # The repo also hosts add-ons, so the brand check is not meaningful.
           ignore: brands

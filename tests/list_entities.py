@@ -144,6 +144,8 @@ def build_data():
             status="Charging",
             active_connection=True,
             power_active_import=7400,
+            meter_value=7182105.317318603,
+            meter_value_relative=17871.317318603396,
             manufacturer="Zaptec",
             model="ZAPTEC PRO",
             serial_number="ZPR211487",
@@ -173,7 +175,8 @@ def build_data():
     live = [
         A.LiveTransaction(
             transaction_id="1364184033", charger_id="zpr211487",
-            socket="LP1", start="30.11.2026 20:10", energy_kwh=4.2,
+            socket_id=1, socket_name="LP1", start="2026-12-02T18:23:46",
+            energy_kwh=17.9, power_w=11.4, cost=6.43, currency="CHF",
         )
     ]
     return coo.EnoteaData(

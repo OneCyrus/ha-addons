@@ -65,6 +65,9 @@ FIXTURES = {
             "chargerModel": "ZAPTEC PRO",
             "serialNumber": "ZPR211487",
             "firmwareVersion": "4.5.2.9",
+            "meterValue": 7182105.317318603,
+            "meterValueRelative": 17871.317318603396,
+            "lastStartMeter": 7164234.0,
             "locationInfo": {
                 "streetAddress": "Schwaresterstrasse",
                 "streetNumber": "7d",
@@ -103,11 +106,19 @@ FIXTURES = {
     ],
     "/transactions/live": [
         {
-            "transactionId": "1364184033",
+            # Real shape: socketId is an INT, there is no "socket" name field.
+            "id": 73343,
+            "socket": 1481,
+            "socketId": 1,
+            "start": "2026-12-02T18:23:46",
+            "consumptionKWH": 17.9,
+            "pricePerUnitEnergy": 0.36,
+            "power": "11.4",
+            "currency": "CHF",
+            "costNet": 6.43,
+            "transactionId": "1531674544",
             "chargerId": "zpr211487",
-            "socket": "LP1",
-            "start": "30.11.2026 20:10",
-            "consumptionKWH": 4.2,
+            "assetDeviceId": "zpr211487",
         }
     ],
     "/chargers/16/tariff": {
@@ -132,7 +143,7 @@ FIXTURES = {
         },
     },
     "/transactions/history": [
-        {"transactionId": "1", "chargerId": "zpr211487", "consumptionKWH": 10.5, "costNet": 5.4, "currency": "CHF", "start": "01.11.2026 10:00"},
+        {"transactionId": "1", "chargerId": "zpr211487", "consumptionKWH": 10.5, "costNet": 5.4, "currency": "CHF", "start": "01.11.2026 10:00", "pricePerUnitEnergy": 0.36},
         {"transactionId": "2", "chargerId": "zpr211487", "consumptionKWH": 4.5, "costNet": 2.3, "currency": "CHF", "start": "02.11.2026 10:00"},
         {"transactionId": "3", "chargerId": "33B01K10V", "consumptionKWH": 3.0, "costNet": 1.5, "currency": "CHF", "start": "03.11.2026 10:00"},
     ],
@@ -147,6 +158,7 @@ FIXTURES = {
 }
 
 POSTED: list[tuple[str, dict]] = []
+REQUESTED: list[str] = []
 
 
 class FakeResponse:
@@ -171,6 +183,7 @@ class FakeSession:
     closed = False
 
     def request(self, method, url, headers=None, json=None, params=None):
+        REQUESTED.append(url)
         path = url.split("/api", 1)[-1]
         if method == "POST":
             if path == "/auth/login":
@@ -183,6 +196,12 @@ class FakeSession:
             return FakeResponse(200, {"success": True})
         if path in FIXTURES:
             return FakeResponse(200, FIXTURES[path])
+        # tariff is keyed by numeric id in the fixture; serve it for any id so the
+        # test can assert which URL was used.
+        if path.endswith("/tariff"):
+            for key, value in FIXTURES.items():
+                if key.endswith("/tariff"):
+                    return FakeResponse(200, value)
         return FakeResponse(404, {"error": "not found"})
 
     def post(self, url, json=None, headers=None):
@@ -251,10 +270,28 @@ async def main() -> int:
     assert s.socket_id == 1 and s.status == "Charging" and s.max_power == 11000
 
     live = await client.async_get_live_transactions()
-    assert len(live) == 1 and live[0].energy_kwh == 4.2
+    assert len(live) == 1 and live[0].energy_kwh == 17.9, live
 
     user = await client.async_get_user_me()
     assert user.billing_enabled is True and user.balance == 12.4
+
+    # --- regressions found against the real API payloads ---
+    # live socket is an int; session-energy matching must use socketId
+    assert live[0].socket_id == 1, live[0].socket_id
+    assert isinstance(live[0].socket_id, int), type(live[0].socket_id)
+    assert live[0].energy_kwh == 17.9
+    assert live[0].power_w == 11.4
+
+    # meter is the lifetime counter, not a history sum
+    assert c.meter_value_relative == 17871.317318603396, c.meter_value_relative
+
+    # tariff is requested by deviceId, never the numeric id (which 404s live)
+    await client.async_get_charger_tariff("zpr211487")
+    tariff_calls = [u for u in REQUESTED if "/tariff" in u]
+    assert tariff_calls, "tariff never requested"
+    assert "zpr211487" in tariff_calls[-1], tariff_calls[-1]
+    assert "/chargers/16/tariff" not in "".join(tariff_calls), tariff_calls
+
 
     # tariff: top level is the CURRENT tariff, "upcoming" is the next one
     tariff = await client.async_get_charger_tariff(16)
@@ -296,6 +333,10 @@ async def main() -> int:
         totals[tx.charger_id] = totals.get(tx.charger_id, 0.0) + (tx.energy_kwh or 0)
     assert totals["zpr211487"] == 15.0, totals
     assert totals["33B01K10V"] == 3.0, totals
+
+    # history rows carry the billing rate, used as the price fallback when the
+    # tariff endpoint is unavailable (it 404s for this account)
+    assert hist[0].price_per_unit_energy == 0.36, hist[0].price_per_unit_energy
 
     # start command: deviceId + string socketId
     await client.async_start_charging(c, s)

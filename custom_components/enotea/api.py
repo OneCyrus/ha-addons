@@ -84,17 +84,35 @@ class Charger:
     serial_number: str | None = None
     firmware_version: str | None = None
     address: str | None = None
+    # Meter totals in kWh-equivalent raw units. Verified live:
+    # meterValue 7182105.3, meterValueRelative 17871.3 (kWh since commissioning),
+    # lastStartMeter 7164234.0. The relative value is the useful lifetime counter.
+    meter_value: float | None = None
+    meter_value_relative: float | None = None
+    last_start_meter: float | None = None
+    sitename: str | None = None
+    parking_spot: str | None = None
 
 
 @dataclass(slots=True)
 class LiveTransaction:
-    """An in-progress charging session."""
+    """An in-progress charging session.
+
+    Real payload (verified live) uses ``socketId`` (int) for the socket and
+    ``assetDeviceId`` for the charger, plus ``consumptionKWH`` and a
+    ``start`` in ISO form. The previously assumed ``socket`` name field does
+    not exist, which is why session energy always read Unknown.
+    """
 
     transaction_id: str | None
     charger_id: str | None
-    socket: str | None
+    socket_id: int | None
+    socket_name: str | None
     start: str | None
     energy_kwh: float | None
+    power_w: float | None = None
+    cost: float | None = None
+    currency: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -108,6 +126,7 @@ class HistoryTransaction:
     energy_kwh: float | None
     cost: float | None
     currency: str | None
+    price_per_unit_energy: float | None = None
 
 
 @dataclass(slots=True)
@@ -350,6 +369,7 @@ class EnoteaClient:
                         energy_kwh=item.get("consumptionKWH"),
                         cost=item.get("costNet"),
                         currency=item.get("currency"),
+                        price_per_unit_energy=item.get("pricePerUnitEnergy"),
                     )
                 )
 
@@ -481,6 +501,11 @@ def _parse_charger(raw: dict[str, Any]) -> Charger:
         serial_number=raw.get("serialNumber"),
         firmware_version=raw.get("firmwareVersion"),
         address=address or None,
+        meter_value=raw.get("meterValue"),
+        meter_value_relative=raw.get("meterValueRelative"),
+        last_start_meter=raw.get("lastStartMeter"),
+        sitename=raw.get("sitename"),
+        parking_spot=raw.get("parkingSpot"),
     )
 
 
@@ -550,11 +575,20 @@ def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
 
 
 def _parse_live(raw: dict[str, Any]) -> LiveTransaction:
+    power = raw.get("power")
+    try:
+        power_w = float(power) if power not in (None, "") else None
+    except (TypeError, ValueError):
+        power_w = None
     return LiveTransaction(
         transaction_id=raw.get("transactionId"),
         charger_id=raw.get("chargerId") or raw.get("assetDeviceId"),
-        socket=raw.get("socket") or raw.get("socketName"),
+        socket_id=raw.get("socketId"),
+        socket_name=raw.get("socketName"),
         start=raw.get("start"),
         energy_kwh=raw.get("consumptionKWH"),
+        power_w=power_w,
+        cost=raw.get("costNet"),
+        currency=raw.get("currency"),
         raw=raw,
     )

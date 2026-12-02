@@ -145,3 +145,88 @@ Bytecode evidence: the prices screen builds a two-option switch with values
 The published OpenAPI spec documents `tariffs` but **omits `upcoming` entirely**.
 
 `tax` is a **percentage**, so gross = `price * (1 + tax / 100)`.
+
+
+## Verified against the live API (2026-12-02)
+
+Everything below was captured from a real account, not inferred. Several earlier
+assumptions were wrong.
+
+### `/chargers/{id}/tariff` — use `deviceId`, not the numeric id
+
+```
+GET /chargers/1904/tariff        -> 404 {"error": "Charger not found"}
+GET /chargers/ECJBP9ST/tariff    -> (works)
+```
+
+The numeric `id` (1904) is rejected. The path takes the **`deviceId`**.
+
+### Live transaction socket is an integer
+
+```json
+{"transactionId":"1531674544","chargerId":"ECJBP9ST","socketId":1,
+ "socket":1481,"socketName":null,"consumptionKWH":17.9,
+ "pricePerUnitEnergy":0.36,"power":"11.4","currency":"CHF","costNet":6.43}
+```
+
+- `socketId` is the **int** socket number (1)
+- `socket` is a *different* internal id (1481) — do not confuse them
+- there is **no** socket-name field on this payload
+- `power` is a **string in kW** ("11.4"), while `powerActiveImport` on the
+  charger is a float in **watts** (11442.0)
+
+### Lifetime energy comes from the meter, not history
+
+```json
+{"meterValue": 7182105.317318603,
+ "meterValueRelative": 17871.317318603396,
+ "lastStartMeter": 7164234.0}
+```
+
+`meterValueRelative` is kWh since commissioning — the authoritative lifetime
+counter. Summing `/transactions/history` is **not** a substitute: that endpoint
+pages 20 rows at a time and old sessions become unreachable.
+
+### `/transactions/history` is a paginated envelope
+
+```json
+{"page":1,"per_page":20,"has_more":true,"data":[...]}
+```
+
+Each row carries `pricePerUnitEnergy`, `costNet`, `consumptionKWH`, `socketId`,
+`socketName`, `rfidTag`, `organization` and `isInvoiced`.
+
+### `/invoices` totals are in CENTS
+
+```json
+{"id":3591,"total":10557,"currency":"CHF","status":"paid"}
+```
+
+`10557` is **CHF 105.57**, not CHF 10 557. Divide by 100. (Not yet exposed as an
+entity; noted so it is not missed when it is.)
+
+### ZEV history needs different parameters than assumed
+
+| Endpoint | Required params |
+|---|---|
+| `/zev/history/hour` | `startTimestamp` |
+| `/zev/history/day` | `date` |
+| `/zev/history/week` | **`startDate` AND `endDate`** |
+| `/zev/history/month` | **`year` AND `month`** |
+| `/zev/history/year` | `year` |
+
+Asking for week without `endDate` returns `404 {"error": "endDate is required"}`;
+month without `month` returns the same for `month`. The error text is reliable.
+
+### `/rfids` and `/payment-methods` return single objects
+
+With one card / one key the response is a bare object, not an array. Normalise
+with `@(...)` before iterating.
+
+### Account details worth knowing
+
+- `paymentMethodMandatory: true` and `balance: -45.03` — a negative balance plus a
+  mandatory payment method means a start can be refused for billing reasons.
+- `type: 1` on `/users/me`, `operator: "Enotea"`.
+- Page title in the app is Enotea, but the operator string still says Enotea while
+  the backend host is mygrid's.
