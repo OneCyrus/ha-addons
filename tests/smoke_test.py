@@ -121,26 +121,45 @@ FIXTURES = {
             "assetDeviceId": "zpr211487",
         }
     ],
+    # Captured verbatim from a live account (GET /chargers/ECJBP9ST/tariff).
+    # Note "Energy (Grid)", "currentPrice" as a STRING, and upcoming: null.
     "/chargers/16/tariff": {
-        "currentPrice": 0.52,
+        "tariff_sites": "IMMO302 CPV Pilatusstrasse 12 4663 Aarburg",
+        "priceelements": [517],
+        "id": 448,
+        "public_id": "TAR_MB8Z6PP2",
+        "name": "053 - tba energie - 2026 (2)",
         "currency": "CHF",
+        "type": "E-Mobility",
+        "validFrom": "31.12.2025",
+        "validTo": "31.12.2026",
+        "currentPrice": "0.36",
         "tariffs": {
+            "tariffId": 448,
+            "tariffName": "053 - tba energie - 2026 (2)",
             "currency": "CHF",
+            "currentPrice": 0.36,
             "priceElements": [
-                {"type": "Energy", "price": 0.48, "priceUnit": "/kWh", "tax": 8.1},
-                {"type": "Session", "price": 1.5, "priceUnit": "/Session", "tax": 8.1},
+                {
+                    "priceElementId": 517,
+                    "timeOfUse": True,
+                    "type": "Energy (Grid)",
+                    "titleMygridPay": "Energy",
+                    "priceUnit": "/kWh",
+                    "price": 0.36,
+                    "tax": 8.1,
+                    "customIntervals": [],
+                    "freeHours": 0.0,
+                    "isTime": False,
+                    "id": 517,
+                    "priceDisplay": "0.36 CHF/kWh (Mo-Su)",
+                    "taxDisplay": "8.1 %",
+                }
             ],
         },
-        "upcoming": {
-            "tariffs": {
-                "currency": "CHF",
-                "priceElements": [
-                    {"type": "Energy", "price": 0.52, "priceUnit": "/kWh", "tax": 8.1},
-                ],
-            },
-            "validFrom": "01.01.2027",
-            "validTo": "31.12.2027",
-        },
+        "unitPrice": 0.36,
+        "vat": 8.1,
+        "upcoming": None,
     },
     "/transactions/history": [
         {"transactionId": "1", "chargerId": "zpr211487", "consumptionKWH": 10.5, "costNet": 5.4, "currency": "CHF", "start": "01.11.2026 10:00", "pricePerUnitEnergy": 0.36},
@@ -312,15 +331,25 @@ async def main() -> int:
     # tariff: top level is the CURRENT tariff, "upcoming" is the next one
     tariff = await client.async_get_charger_tariff(16)
     assert tariff is not None
-    # current: 2 elements, energy 0.48 * 1.081
-    assert len(tariff.price_elements) == 2, len(tariff.price_elements)
-    assert tariff.energy_price_per_kwh == 0.5189, tariff.energy_price_per_kwh
-    assert tariff.session_fee == 1.6215, tariff.session_fee
+    # --- three bugs this fixture now pins down -------------------------------
+    # 1. type is "Energy (Grid)", not "Energy": prefix matching is required, or
+    #    the price comes back None (a live-transaction fallback silently hid it).
+    assert len(tariff.price_elements) == 1, len(tariff.price_elements)
+    assert tariff.price_elements[0].type == "Energy (Grid)"
+
+    # 2. price is already VAT-inclusive. 0.36 is what invoices charge
+    #    (30.8 kWh -> 11.09 CHF). Multiplying by 1.081 gives 0.3892, matching no
+    #    invoice: that adds VAT a second time.
+    assert tariff.energy_price_per_kwh == 0.36, tariff.energy_price_per_kwh
+    assert tariff.energy_price_per_kwh != round(0.36 * 1.081, 4), "VAT applied twice"
+
     assert tariff.currency == "CHF"
-    # upcoming: a DIFFERENT price, not the current one
-    assert tariff.upcoming_energy_price == 0.5621, tariff.upcoming_energy_price
-    assert tariff.upcoming_valid_from == "01.01.2027"
-    assert tariff.upcoming_valid_to == "31.12.2027"
+
+    # 3. upcoming is present but null on a tariff with no successor. That is the
+    #    ordinary state: it must not crash and must not invent a price.
+    assert tariff.upcoming_energy_price is None, tariff.upcoming_energy_price
+    assert tariff.upcoming_valid_from is None, tariff.upcoming_valid_from
+    assert tariff.upcoming_valid_to is None, tariff.upcoming_valid_to
 
     # the date sensor must turn that into a real date
     # sensor.py needs the HA sensor/binary stubs; test the helper directly

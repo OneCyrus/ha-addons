@@ -519,18 +519,59 @@ def _parse_price_element(raw: dict[str, Any]) -> PriceElement:
 
 
 def _gross(price: float | None, tax: float | None) -> float | None:
-    """Apply a tax percentage to a net price."""
+    """Return a price that is already VAT-inclusive.
+
+    Despite the field name, the tariff's ``price`` / ``currentPrice`` values are
+    **gross** (VAT included) and ``tax`` is informational. Verified against real
+    billed sessions on a live account:
+
+      consumptionKWH x 0.36 == totalCostInclVat
+        18.3 x 0.36 = 6.588  -> billed 6.57
+        19.3 x 0.36 = 6.948  -> billed 6.97
+        30.8 x 0.36 = 11.088 -> billed 11.09
+
+    and the tariff's own ``priceDisplay`` reads "0.36 CHF/kWh". Applying
+    ``price * (1 + tax/100)`` produced 0.3892, which matches no invoice: it adds
+    VAT a second time. ``tax`` is kept for display only.
+    """
     if price is None:
         return None
-    return round(price * (1 + (tax or 0.0) / 100.0), 4)
+    return round(price, 4)
 
 
 def _energy_price(elements: list[PriceElement]) -> float | None:
-    """Return the gross energy price from a price-element list."""
-    for el in elements:
-        if (el.type or "").lower() == "energy":
+    """Return the energy price from a price-element list.
+
+    ``type`` is not a bare "Energy": the live payload says **"Energy (Grid)"**,
+    so an equality test never matched and the price sensor reported unknown.
+    An earlier fallback to the live transaction's ``pricePerUnitEnergy`` (also
+    0.36) hid this completely -- the number looked right for the wrong reason.
+    Match by prefix, and prefer the grid element when several are present.
+    """
+    energy = [
+        el
+        for el in elements
+        if (el.type or "").strip().lower().startswith("energy")
+    ]
+    for el in energy:
+        if "grid" in (el.type or "").lower():
             return _gross(el.price, el.tax)
+    if energy:
+        return _gross(energy[0].price, energy[0].tax)
     return None
+
+
+def _energy_element(elements: list[PriceElement]) -> PriceElement | None:
+    """Pick the element that carries the per-kWh price, mirroring _energy_price."""
+    energy = [
+        el
+        for el in elements
+        if (el.type or "").strip().lower().startswith("energy")
+    ]
+    for el in energy:
+        if "grid" in (el.type or "").lower():
+            return el
+    return energy[0] if energy else None
 
 
 def _first_present(node: dict[str, Any], *keys: str) -> Any:
@@ -573,9 +614,22 @@ def _parse_tariff(raw: dict[str, Any]) -> Tariff | None:
     upcoming_raw = raw.get("upcoming")
     upcoming_elements = elements_of(upcoming_raw)
 
+    # Currency lives on the nested ``tariffs`` object in the live payload; the
+    # top-level ``currency`` is present too, but on some responses only the
+    # nested one carries a value. Fall back in that order.
+    nested = raw.get("tariffs") or raw.get("tarrifs") or {}
+    currency = raw.get("currency")
+    if not currency and isinstance(nested, dict):
+        currency = nested.get("currency") or (upcoming_raw or {}).get("currency") \
+            if isinstance(upcoming_raw, dict) else nested.get("currency")
+
+    # ``upcoming`` is present-but-null on a live account whose tariff has no
+    # successor, so "no upcoming" is the ordinary state, not a parse failure.
     return Tariff(
-        current_price=raw.get("currentPrice"),
-        currency=raw.get("currency"),
+        current_price=raw.get("currentPrice") or (
+            nested.get("currentPrice") if isinstance(nested, dict) else None
+        ),
+        currency=currency,
         valid_from=raw.get("validFrom"),
         valid_to=raw.get("validTo"),
         price_elements=current_elements,

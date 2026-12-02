@@ -284,16 +284,25 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
         Prefers the charger's own meter counter, which is the authoritative
         figure and needs no history scan.
 
-        Units, verified live (two independent checks):
+        Two things were wrong here, both caught only by a second live capture:
 
-          meterValue         7182105.3  Wh  -> 7182.1 kWh   (app shows 7182.1)
-          meterValueRelative   17871.3  Wh  ->   17.87 kWh  (live session 17.9)
-          meterValue - lastStartMeter = meterValueRelative  (exact)
+        1. **Unit.** Every meter field is watt-hours, not kWh:
+             meterValue 7182105.3 Wh -> 7182.105 kWh  (app shows 7182.1)
 
-        So **all** meter fields are watt-hours while this integration reports
-        kWh; divide by 1000. They are not mixed units -- an earlier version read
-        ``meterValueRelative`` as kWh, which read 17871.3 and matched the wrong
-        counter by coincidence.
+        2. **Meaning.** ``meterValueRelative`` is NOT the lifetime counter. It
+           is exactly ``meterValue - lastStartMeter``: a per-session delta.
+           Right after a session ends ``lastStartMeter`` can be above
+           ``meterValue``, making it negative. Captured live:
+
+             meterValue         7182105.317  Wh
+             lastStartMeter     7182487.0
+             meterValueRelative    -381.6827 Wh   -> -0.382 kWh
+
+           So an earlier version of this function reported a TOTAL_INCREASING
+           energy sensor as -0.382 kWh.
+
+        ``meterValue`` is the only absolute counter, so it is the only correct
+        source for a lifetime total.
 
         Falls back to summing the session history only when the meter is
         absent -- that sum is NOT the lifetime total, because the API pages
@@ -304,9 +313,18 @@ class EnoteaCoordinator(DataUpdateCoordinator[EnoteaData]):
 
         use_history: list[Charger] = []
         for charger in chargers:
-            if charger.meter_value_relative is not None:
+            # meterValue is the absolute meter counter: 7182105.3 Wh is the
+            # app's "7182.1 kWh". This is the total, and the only field that is.
+            #
+            # Do NOT use meterValueRelative. Despite the name it is not a
+            # lifetime total: it is exactly meterValue - lastStartMeter, i.e. a
+            # per-session delta. Once a session ends lastStartMeter can exceed
+            # meterValue, making it NEGATIVE (captured live: -381.68 Wh right
+            # after a session finished). Feeding it to a TOTAL_INCREASING energy
+            # sensor is wrong twice over, in unit and in meaning.
+            if charger.meter_value is not None:
                 lifetime[charger.device_id] = round(
-                    float(charger.meter_value_relative) / WH_PER_KWH, 3
+                    float(charger.meter_value) / WH_PER_KWH, 3
                 )
             else:
                 use_history.append(charger)

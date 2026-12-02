@@ -159,24 +159,45 @@ async def main() -> int:
     chargers = await coordinator.client.async_get_chargers()
     lifetime = await coordinator._async_load_lifetime_energy(chargers)
 
-    # --- the unit regression -------------------------------------------------
-    # meterValue 7182105.3 Wh is the app's absolute counter: 7182.1 kWh
-    # meterValueRelative 17871.3 Wh is since session start: 17.87 kWh
-    # The sensor reports meterValueRelative, so it must read 17.871, NOT 17871.317
+    # --- the two regressions ------------------------------------------------
+    # meterValue 7182105.3 Wh is the app's absolute counter: 7182.105 kWh.
+    # The sensor must report THAT, not a session delta and not raw watt-hours.
     got = lifetime["ECJBP9ST"]
     print(f"lifetime_energy(ECJBP9ST) = {got} kWh")
-    assert got == 17.871, f"expected 17.871 kWh (Wh/1000), got {got}"
-    assert got < 100, f"{got} looks like raw watt-hours, not kWh"
+    assert got == 7182.105, f"expected 7182.105 kWh, got {got}"
+    assert got < 100000, f"{got} looks like raw watt-hours, not kWh"
 
-    # cross-check against the live transaction's consumptionKWH (17.9)
-    assert abs(got - 17.9) < 0.05, got
-
-    # --- units are self-consistent ------------------------------------------
-    # meterValue - lastStartMeter == meterValueRelative, so both are the same unit
     ch = chargers[0]
+
+    # meterValueRelative is a session delta, NOT a lifetime counter. This
+    # identity is what proves it: relative == meterValue - lastStartMeter.
     delta = ch.meter_value - ch.last_start_meter
     assert abs(delta - ch.meter_value_relative) < 1e-6, (delta, ch.meter_value_relative)
     print(f"meterValue - lastStartMeter = {delta:,.3f} == meterValueRelative")
+
+    # and it can go NEGATIVE once a session ends (captured live: -381.68 Wh).
+    # A TOTAL_INCREASING energy sensor must never be fed this value.
+    assert got > 0, "lifetime energy must never be negative"
+    negative = dict(CHARGER)
+    negative["meterValueRelative"] = -381.6826813966036
+    negative["lastStartMeter"] = 7182487.0
+    ch_neg = api_mod._parse_charger(negative)
+    assert ch_neg.meter_value_relative < 0
+    # the sensor value must be unaffected by that, because it reads meterValue
+    assert round(ch_neg.meter_value / const_mod.WH_PER_KWH, 3) == 7182.105
+
+    # --- the exact live state right now ------------------------------------
+    # The charger is sitting in "Finishing" with a NEGATIVE relative value.
+    # This is the captured payload, unmodified. The sensor must still read the
+    # app's counter, because it comes from meterValue.
+    live_now = dict(CHARGER)
+    live_now["meterValue"] = 7182105.317318603
+    live_now["meterValueRelative"] = -381.6826813966036
+    live_now["lastStartMeter"] = 7182487.0
+    ch_now = api_mod._parse_charger(live_now)
+    assert ch_now.meter_value_relative < 0
+    print(f"live relative = {ch_now.meter_value_relative:.3f} Wh (negative)")
+    assert round(ch_now.meter_value / const_mod.WH_PER_KWH, 3) == 7182.105
 
     print("\nALL COORDINATOR TESTS PASSED")
     return 0

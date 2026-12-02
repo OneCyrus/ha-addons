@@ -104,61 +104,59 @@ not an API value. Do not treat it as a state.
   app reshapes them client-side, so the raw JSON differs from what it displays.
 
 
-## Tariff response shape (from the OpenAPI spec — NOT yet captured live)
+## Tariff response shape — CAPTURED
 
-> **Read this before trusting the block below.** No live tariff response has
-> ever been captured. The dump script requested `/chargers/{numeric id}/tariff`,
-> which 404s; the path needs `deviceId`. Every tariff call in the dump returned
-> `{"error": "Charger not found"}`, so the values here come from the published
-> schema plus the app's bytecode, not from a real payload. The numbers are
-> illustrative: do not cite them as verified.
->
-> Consequence: "Upcoming price per kWh" and "Upcoming tariff valid from" have
-> never been observed populated. They are not proven broken, they are unproven.
-> The price sensor showing `0.36` is **not** this endpoint — it is the live
-> transaction's `pricePerUnitEnergy`, which carries no tax uplift (0.36 * 1.081
-> would be 0.389, and the sensor shows 0.36).
-
-The endpoint returns **two** tariffs, and the app renders them as a
-Current / Upcoming toggle (`prices:current`, `prices:upcoming` i18n keys):
+Captured live from `GET /chargers/ECJBP9ST/tariff` on 2026-12-02. Actual
+response, abbreviated to the parts that matter:
 
 ```json
 {
-  "currentPrice": 0.52,
+  "id": 448,
+  "name": "053 - tba energie - 2026 (2)",
   "currency": "CHF",
-
+  "validFrom": "31.12.2025",
+  "validTo": "31.12.2026",
+  "currentPrice": "0.36",
+  "vat": 8.1,
   "tariffs": {
+    "tariffId": 448,
     "currency": "CHF",
-    "priceElements": [
-      {"type": "Energy",  "price": 0.48, "priceUnit": "/kWh",     "tax": 8.1},
-      {"type": "Session", "price": 1.5,  "priceUnit": "/Session", "tax": 8.1}
-    ]
+    "currentPrice": 0.36,
+    "priceElements": [{
+      "priceElementId": 517,
+      "type": "Energy (Grid)",
+      "priceUnit": "/kWh",
+      "price": 0.36,
+      "tax": 8.1,
+      "priceDisplay": "0.36 CHF/kWh (Mo-Su)",
+      "taxDisplay": "8.1 %",
+      "customIntervals": []
+    }]
   },
-
-  "upcoming": {
-    "tariffs": {
-      "priceElements": [
-        {"type": "Energy", "price": 0.52, "priceUnit": "/kWh", "tax": 8.1}
-      ]
-    },
-    "validFrom": "01.01.2027",
-    "validTo": "31.12.2027"
-  }
+  "upcoming": null
 }
 ```
 
-- **Top level = the tariff in force now.** This is what the price sensor reports.
-- **`upcoming` = the successor tariff**, effective from its `validFrom`. It is
-  not the current price — showing it as such would display next year's rate today.
+Four things here are easy to get wrong, and all four were wrong in this file at
+some point:
 
-Bytecode evidence: the prices screen builds a two-option switch with values
-`current` and `upcoming`, then renders `data.upcoming.tariffs.priceElements` when
-`upcoming` is selected and the top-level elements otherwise.
+1. **`type` is `"Energy (Grid)"`, not `"Energy"`.** Match by prefix. An equality
+   test never matched, so the price came back `None` — and a fallback to the live
+   transaction's `pricePerUnitEnergy` (also 0.36) made it look correct. The
+   sensor showed the right number for the wrong reason.
+2. **`price` is already VAT-inclusive.** Verified against billed sessions:
+   `consumptionKWH * 0.36 == totalCostInclVat` on six transactions
+   (e.g. 30.8 kWh -> 11.09 CHF). Multiplying by `1 + tax/100` gives 0.3892,
+   which matches no invoice. `tax` is informational; it is already contained.
+3. **`currentPrice` is a string** (`"0.36"`) at the top level and a number
+   (0.36) inside `tariffs`. Parse defensively.
+4. **`upcoming` is `null`**, not absent. It is `null` because this tariff has no
+   successor, which is the ordinary state — not a parse failure. When a successor
+   exists the app renders `data.upcoming.tariffs.priceElements`, per
+   `PricesScreen` in the bytecode.
 
-The published OpenAPI spec documents `tariffs` but **omits `upcoming` entirely**.
-
-`tax` is a **percentage**, so gross = `price * (1 + tax / 100)`.
-
+`validFrom`/`validTo` arrive as `DD.MM.YYYY` **strings** here, although the
+published schema types them as unix integers. The date parser accepts both.
 
 ## Verified against the live API (2026-12-02)
 
@@ -188,32 +186,38 @@ The numeric `id` (1904) is rejected. The path takes the **`deviceId`**.
 - `power` is a **string in kW** ("11.4"), while `powerActiveImport` on the
   charger is a float in **watts** (11442.0)
 
-### Lifetime energy comes from the meter, not history
+### Lifetime energy: `meterValue`, and only `meterValue`
 
 ```json
 {"meterValue": 7182105.317318603,
- "meterValueRelative": 17871.317318603396,
- "lastStartMeter": 7164234.0}
+ "meterValueRelative": -381.6826813966036,
+ "lastStartMeter": 7182487.0}
 ```
 
-**Both meter counters are in watt-hours, not kWh.** Verify before trusting a
-field name again — this note previously claimed ``meterValueRelative`` was
-already kWh, which made the Total energy sensor read exactly 1000x too high.
+Both meter fields are **watt-hours**; this integration reports kWh, so divide by
+1000.
 
-- `meterValue` is the absolute meter counter: 7182105.3 Wh = **7182.1 kWh**.
-  That is the number the app displays as "Zähler 7182.1 kWh".
-- `meterValueRelative` is the counter since the current session started:
-  17871.3 Wh = **17.87 kWh**, matching that transaction's `consumptionKWH`
-  of 17.9. It is also exactly `meterValue - lastStartMeter`.
+- `meterValue` = the absolute meter counter. 7182105.3 Wh = **7182.1 kWh**, which
+  is exactly the app's "Zähler 7182.1 kWh". This is the lifetime total.
+- `meterValueRelative` = `meterValue - lastStartMeter`, i.e. a **per-session
+  delta**. It is not a lifetime total.
 
-Two decimal-plane coincidences made the wrong reading look right: 17871.3 Wh
-read as kWh is near the 7182.1 figure's magnitude, and the raw number happened
-to be close to the app's *other* counter. The self-consistency check
-(`meterValue - lastStartMeter == meterValueRelative`) is what proves they share
-a unit.
+The second point was wrong in this file twice, in two different ways, and both
+were only caught by capturing the API a second time:
 
-Summing `/transactions/history` is **not** a substitute for the meter: that
-endpoint pages 20 rows at a time and old sessions become unreachable.
+1. **Unit** — it was documented as kWh when it is Wh.
+2. **Meaning** — it was documented as "kWh since commissioning". The captured
+   identity `meterValue - lastStartMeter == meterValueRelative` proves it is a
+   session delta. Worse, once a session ends `lastStartMeter` can be **above**
+   `meterValue`, so the value goes negative — captured live at `-381.68 Wh`
+   immediately after a session finished.
+
+Feeding that to a `TOTAL_INCREASING` energy sensor produced a lifetime total of
+**-0.382 kWh**. Two separate wrong values on the same entity, from trusting a
+field name over a second measurement.
+
+Summing `/transactions/history` is **not** a substitute for the meter either:
+that endpoint pages 20 rows at a time and old sessions become unreachable.
 
 ### `/transactions/history` is a paginated envelope
 
