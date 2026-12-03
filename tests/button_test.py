@@ -86,17 +86,16 @@ sys.modules["enotea.const"] = const_mod
 def main() -> int:
     S = const_mod
     cases = [
-        # state,                   start, stop
-        (S.STATUS_AVAILABLE,        True,  False),
-        (S.STATUS_FINISHING,        True,  False),   # the regression
-        (S.STATUS_CHARGING,         False, True),
-        (S.STATUS_PREPARING,        False, True),
-        (S.STATUS_SUSPENDED_CAR,    False, True),
-        (S.STATUS_SUSPENDED_CHARGER, False, True),
-        (S.STATUS_OFFLINE,          False, False),
-        (S.STATUS_UNAVAILABLE,      False, False),
-        (S.STATUS_ERROR,            False, False),
-        (S.STATUS_UNKNOWN,          False, False),
+        # state,                     start, stop   (from the app's hook)
+        (S.STATUS_PREPARING,         True,  False),  # "waiting for release"
+        (S.STATUS_FINISHING,         True,  False),  # winding down, socket free
+        (S.STATUS_CHARGING,          False, True),   # the only delivering state
+        (S.STATUS_AVAILABLE,         False, False),  # idle: the app offers neither
+        (S.STATUS_SUSPENDED_CHARGER, False, False),
+        (S.STATUS_OFFLINE,           False, False),
+        (S.STATUS_UNAVAILABLE,       False, False),
+        (S.STATUS_ERROR,             False, False),
+        (S.STATUS_UNKNOWN,           False, False),
     ]
 
     width = max(len(c[0]) for c in cases)

@@ -80,6 +80,41 @@ Offline · Unavailable · Error · Unknown
 `Occupied` also exists but is a **UI-layer overlay** derived on top of socket status,
 not an API value. Do not treat it as a state.
 
+### Which button each state enables — from the app's own hook
+
+The charger-details screen computes both flags in one place. Decompiled from
+`ChargerDetails` in `index.android.bundle`:
+
+```
+status in {Charging, SuspendedCAR}
+    canStop  = (status == "Charging") OR !hasPaymentMethod
+    canStart = false
+
+status in {Preparing, Finishing}
+    canStart = !userId || !user.paymentMethodMandatory
+    canStop  = hasPaymentMethod
+
+any other status (Available, SuspendedCHARGER, Offline, Unavailable, Error, Unknown)
+    canStart = false
+    canStop  = false
+```
+
+Two things this contradicts, both of which were wrong in this integration:
+
+1. **`Preparing` is startable, not stoppable.** It means "car plugged in,
+   waiting for the charge to be released" — the app renders
+   *"Warte auf Freigabe"* with a Start button. Offering Stop there is backwards:
+   no session is running to be stopped.
+2. **`Available` offers neither button.** It is not a startable state; nothing
+   is plugged in.
+
+`Finishing` is startable for the same reason as `Preparing`: the socket is free.
+That is what makes Stop recoverable — you can always start again straight away.
+
+`SuspendedCAR` shows Stop only when the account lacks a payment method, which
+needs the user record at render time. The integration exposes Stop for
+`Charging` only; a payment refusal is surfaced as an explicit message instead.
+
 ## Error codes worth handling
 
 | Code | Meaning |
