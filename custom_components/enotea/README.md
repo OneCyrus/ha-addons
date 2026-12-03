@@ -77,6 +77,10 @@ Offline · Unavailable · Error · Unknown
 Worth knowing:
 
 - **`Charging` is the only state where power is actually flowing.**
+- **`Preparing` is not charging.** It is what the socket reports once a car is
+  plugged in and before the session begins — the app calls this
+  *"waiting for release"* and offers a Start button. `Finishing` is the mirror
+  image at the end of a session, and also still lets you start again.
 - `SuspendedCAR` means the *car* paused the charge (battery full, car-side timer).
   `SuspendedCHARGER` means the *charger* paused it (load management, schedule).
   These are different causes and are deliberately not collapsed.
@@ -93,17 +97,20 @@ disagree about what is possible:
 
 | Socket state | Start | Stop |
 |---|---|---|
-| `Available` | yes | — |
-| `Finishing` | yes | — |
-| `Charging` | — | yes |
-| `Preparing` | — | yes |
-| `SuspendedCAR` / `SuspendedCHARGER` | — | yes |
+| `Preparing` | **yes** | — |
+| `Finishing` | **yes** | — |
+| `Charging` | — | **yes** |
+| `Available` | — | — |
+| `SuspendedCHARGER` | — | — |
 | `Offline` / `Unavailable` / `Error` / `Unknown` | — | — |
 
-`Finishing` is worth calling out: after you stop a session the charger reports
-`Finishing` while it winds down, and the app still offers Start there because the
-socket is free. The integration does the same, so pressing Stop never leaves you
-waiting for the charger to settle before you can start again.
+Read it by where the car is in its session:
+
+- **`Preparing`** — plugged in, waiting for the charge to be released. Start.
+- **`Charging`** — energy flowing. Stop.
+- **`Finishing`** — winding down. The socket is free again, so Start works; it
+  means a Stop never leaves you waiting.
+- **`Available`** — nothing plugged in, so the app offers neither.
 
 If a button is greyed out, that action is genuinely not possible in the current
 state — it is not a fault.

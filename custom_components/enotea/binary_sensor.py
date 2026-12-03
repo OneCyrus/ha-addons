@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .api import Charger, Socket
 from .const import (
     STATUS_CHARGING,
+    STATUS_FINISHING,
     STATUS_PREPARING,
     STATUS_SUSPENDED_CAR,
     STATUS_SUSPENDED_CHARGER,
@@ -28,7 +29,7 @@ PLUGGED_STATES = frozenset(
         STATUS_PREPARING,
         STATUS_SUSPENDED_CAR,
         STATUS_SUSPENDED_CHARGER,
-        "Finishing",
+        STATUS_FINISHING,
     }
 )
 

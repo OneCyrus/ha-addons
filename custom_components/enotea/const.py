@@ -76,18 +76,43 @@ SOCKET_STATUSES: tuple[str, ...] = (
     STATUS_UNKNOWN,
 )
 
-# States in which a START_CHARGING command may be accepted.
+# Button gating, derived from the app's own hook rather than guessed.
 #
-# STATUS_FINISHING belongs here. After a STOP_CHARGING the charger reports
-# "Finishing" while it winds the session down, and it stays there for a while.
-# Requiring "Available" disabled the Start button for the whole of that window
-# even though the app still offers Start, leaving the user unable to restart
-# charging. "Finishing" means the socket is free, so starting is valid.
-STARTABLE_STATES = frozenset({STATUS_AVAILABLE, STATUS_FINISHING})
-# States in which a STOP_CHARGING command makes sense.
-STOPPABLE_STATES = frozenset(
-    {STATUS_CHARGING, STATUS_PREPARING, STATUS_SUSPENDED_CAR, STATUS_SUSPENDED_CHARGER}
-)
+# The charger-details screen computes both flags from a single reading
+# (`ChargerDetails` in index.android.bundle). Decompiled condition:
+#
+#   status in {Charging, SuspendedCAR}
+#     canStop = status == Charging OR !hasPaymentMethod
+#     canStart = false
+#
+#   status in {Preparing, Finishing}
+#     canStart = !userId || !user.paymentMethodMandatory
+#     canStop  = hasPaymentMethod
+#
+#   any other status (Available, SuspendedCHARGER, Offline, ...)
+#     canStart = false, canStop = false
+#
+# The important consequence: **"Preparing" means waiting for a charge to start,
+# not charging.** It is the state the socket sits in while the car is plugged in
+# and the session has not begun — the app labels it "Warte auf Freigabe" and
+# shows a Start button. An earlier version of this integration offered *Stop*
+# there, which is exactly backwards: nothing is running to stop.
+#
+# "Finishing" is the mirror image: the app keeps Start available while the
+# socket winds down, so Stop never leaves you stranded.
+
+# States in which the app lets you start a session.
+STARTABLE_STATES = frozenset({STATUS_PREPARING, STATUS_FINISHING})
+
+# States in which the app lets you stop a session. Charging is the only state
+# where a session is actually delivering energy.
+STOPPABLE_STATES = frozenset({STATUS_CHARGING})
+
+# SuspendedCAR would expose Stop too, but only when the account has no payment
+# method. That needs the user record at button-availability time, which an
+# availability property does not have; Charging alone covers every case where a
+# stop is genuinely useful, and a payment problem surfaces as a clear refusal
+# rather than a disabled button.
 
 # A statusReport older than this, combined with activeConnection False, means we
 # treat the charger as offline regardless of the reported status.
