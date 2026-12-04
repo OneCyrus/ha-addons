@@ -80,40 +80,46 @@ Offline · Unavailable · Error · Unknown
 `Occupied` also exists but is a **UI-layer overlay** derived on top of socket status,
 not an API value. Do not treat it as a state.
 
-### Which button each state enables — from the app's own hook
+### Which button each state enables — the app's label table
 
-The charger-details screen computes both flags in one place. Decompiled from
-`ChargerDetails` in `index.android.bundle`:
+Do not infer this from the boolean hook. The app ships an explicit
+status -> button-label map in every language, and that is what the screen
+renders. German:
 
 ```
-status in {Charging, SuspendedCAR}
-    canStop  = (status == "Charging") OR !hasPaymentMethod
-    canStart = false
-
-status in {Preparing, Finishing}
-    canStart = !userId || !user.paymentMethodMandatory
-    canStop  = hasPaymentMethod
-
-any other status (Available, SuspendedCHARGER, Offline, Unavailable, Error, Unknown)
-    canStart = false
-    canStop  = false
+Available          "Ladevorgang starten"
+Preparing          "Ladevorgang starten"
+Finishing          "Ladevorgang starten"
+Unknown            "Ladevorgang starten"
+Offline            "Ladevorgang starten"
+Unavailable        "Ladevorgang starten"
+Charging           "Ladevorgang beenden"
+SuspendedCHARGER   "Ladevorgang beenden"
+SuspendedCAR       "Ladevorgang beenden"
+Error              "Etwas ging schief!"
 ```
 
-Two things this contradicts, both of which were wrong in this integration:
+English and French say the same thing per state ("Start Charging" /
+"Démarrer la recharge", "Stop Charging" / "Arrêter la recharge").
 
-1. **`Preparing` is startable, not stoppable.** It means "car plugged in,
-   waiting for the charge to be released" — the app renders
-   *"Warte auf Freigabe"* with a Start button. Offering Stop there is backwards:
-   no session is running to be stopped.
-2. **`Available` offers neither button.** It is not a startable state; nothing
-   is plugged in.
+So the rule is about whether a **session is open**, not about power flow:
 
-`Finishing` is startable for the same reason as `Preparing`: the socket is free.
-That is what makes Stop recoverable — you can always start again straight away.
+- open: `Charging`, `SuspendedCAR`, `SuspendedCHARGER` -> Stop
+- socket free: `Preparing`, `Finishing` -> Start
+- nothing plugged in: `Available` -> neither
 
-`SuspendedCAR` shows Stop only when the account lacks a payment method, which
-needs the user record at render time. The integration exposes Stop for
-`Charging` only; a payment refusal is surfaced as an explicit message instead.
+`SuspendedCAR` / `SuspendedCHARGER` mean the car or the charger paused delivery.
+The session is still open, so Stop is valid — that is how you end a paused
+session or release the cable. This was missed twice:
+
+1. v0.4.x treated `Preparing` as stoppable. It is the opposite: "waiting for
+   approval" is the car plugged in and no session started yet.
+2. v0.5.1 then treated `SuspendedCAR` as not stoppable, having been read from a
+   decompiled boolean rather than this table. The app offers Stop there; HA
+   showed neither button.
+
+`Offline` / `Unavailable` carry a Start label, but the entity is unavailable in
+those states, so no button is pressable.
 
 ## Error codes worth handling
 

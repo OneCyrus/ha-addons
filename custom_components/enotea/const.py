@@ -76,43 +76,42 @@ SOCKET_STATUSES: tuple[str, ...] = (
     STATUS_UNKNOWN,
 )
 
-# Button gating, derived from the app's own hook rather than guessed.
+# Button gating, taken from the app's own per-state label table.
 #
-# The charger-details screen computes both flags from a single reading
-# (`ChargerDetails` in index.android.bundle). Decompiled condition:
+# The app ships an explicit mapping of socket status -> button label, in every
+# language, in `index.android.bundle`. That table is the authority: it is what
+# the screen renders, with no extra conditions on top.
 #
-#   status in {Charging, SuspendedCAR}
-#     canStop = status == Charging OR !hasPaymentMethod
-#     canStart = false
+#   Available          -> "Ladevorgang starten"   (Start)
+#   Preparing          -> "Ladevorgang starten"
+#   Finishing          -> "Ladevorgang starten"
+#   Unknown            -> "Ladevorgang starten"
+#   Charging           -> "Ladevorgang beenden"   (Stop)
+#   SuspendedCAR       -> "Ladevorgang beenden"
+#   SuspendedCHARGER   -> "Ladevorgang beenden"
+#   Error              -> "Etwas ging schief!"
 #
-#   status in {Preparing, Finishing}
-#     canStart = !userId || !user.paymentMethodMandatory
-#     canStop  = hasPaymentMethod
+# Two earlier attempts got this wrong, both by reading a decompiled boolean
+# rather than this table:
 #
-#   any other status (Available, SuspendedCHARGER, Offline, ...)
-#     canStart = false, canStop = false
+#   * v0.4.x had Preparing as STOPPABLE. Wrong: "Waiting for approval" is the
+#     car plugged in and the session not started, so there is nothing to stop.
+#   * v0.5.1 had SuspendedCAR as not stoppable. Wrong: the car merely paused the
+#     charge, the session is still open, and the app offers "end charging" --
+#     the very screenshot that produced this fix.
 #
-# The important consequence: **"Preparing" means waiting for a charge to start,
-# not charging.** It is the state the socket sits in while the car is plugged in
-# and the session has not begun — the app labels it "Warte auf Freigabe" and
-# shows a Start button. An earlier version of this integration offered *Stop*
-# there, which is exactly backwards: nothing is running to stop.
-#
-# "Finishing" is the mirror image: the app keeps Start available while the
-# socket winds down, so Stop never leaves you stranded.
+# The states where the session is open (Charging, SuspendedCAR, SuspendedCHARGER)
+# are exactly the ones where the app offers Stop. The states where the socket is
+# free (Preparing, Finishing) are the ones where it offers Start.
 
-# States in which the app lets you start a session.
+# States where the app offers Start: the socket is free to begin a session.
 STARTABLE_STATES = frozenset({STATUS_PREPARING, STATUS_FINISHING})
 
-# States in which the app lets you stop a session. Charging is the only state
-# where a session is actually delivering energy.
-STOPPABLE_STATES = frozenset({STATUS_CHARGING})
-
-# SuspendedCAR would expose Stop too, but only when the account has no payment
-# method. That needs the user record at button-availability time, which an
-# availability property does not have; Charging alone covers every case where a
-# stop is genuinely useful, and a payment problem surfaces as a clear refusal
-# rather than a disabled button.
+# States where the app offers Stop: a session is open. "Suspended*" still counts
+# -- the car or the charger paused delivery, but the session has not ended.
+STOPPABLE_STATES = frozenset(
+    {STATUS_CHARGING, STATUS_SUSPENDED_CAR, STATUS_SUSPENDED_CHARGER}
+)
 
 # A statusReport older than this, combined with activeConnection False, means we
 # treat the charger as offline regardless of the reported status.
