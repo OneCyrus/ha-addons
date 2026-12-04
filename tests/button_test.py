@@ -85,16 +85,21 @@ sys.modules["enotea.const"] = const_mod
 
 def main() -> int:
     S = const_mod
+    # Every value below comes from the app's per-state button label table
+    # ("Ladevorgang starten" = Start, "Ladevorgang beenden" = Stop).
     cases = [
-        # state,                     start, stop   (from the app's hook)
-        (S.STATUS_PREPARING,         True,  False),  # "waiting for release"
-        (S.STATUS_FINISHING,         True,  False),  # winding down, socket free
-        (S.STATUS_CHARGING,          False, True),   # the only delivering state
-        (S.STATUS_AVAILABLE,         False, False),  # idle: the app offers neither
-        (S.STATUS_SUSPENDED_CHARGER, False, False),
+        # state,                     start, stop
+        (S.STATUS_PREPARING,         True,  False),  # "Warte auf Freigabe"
+        (S.STATUS_FINISHING,         True,  False),  # socket free again
+        (S.STATUS_CHARGING,          False, True),   # delivering
+        (S.STATUS_SUSPENDED_CAR,     False, True),   # car paused, session OPEN
+        (S.STATUS_SUSPENDED_CHARGER, False, True),   # charger paused, session OPEN
+        (S.STATUS_AVAILABLE,         False, False),  # nothing plugged in
+        # No connection: the app renders a Start label, but the entity itself
+        # goes unavailable, so nothing is pressable here either.
         (S.STATUS_OFFLINE,           False, False),
         (S.STATUS_UNAVAILABLE,       False, False),
-        (S.STATUS_ERROR,             False, False),
+        (S.STATUS_ERROR,             False, False),  # "Etwas ging schief!"
         (S.STATUS_UNKNOWN,           False, False),
     ]
 
@@ -126,6 +131,31 @@ def main() -> int:
     # No state may be both startable and stoppable; that would be incoherent.
     both = S.STARTABLE_STATES & S.STOPPABLE_STATES
     assert not both, f"states both startable and stoppable: {both}"
+
+    # --- invariants, so a future edit cannot silently reintroduce a gap ------
+    # Every state where a session can be open must allow Stop. A suspended
+    # session is still open: the app offers "Ladevorgang beenden" for both
+    # SuspendedCAR and SuspendedCHARGER. Missing one is the bug that produced
+    # this test -- HA showed neither button while the app showed Stop.
+    session_open = {
+        S.STATUS_CHARGING,
+        S.STATUS_SUSPENDED_CAR,
+        S.STATUS_SUSPENDED_CHARGER,
+    }
+    missing = session_open - S.STOPPABLE_STATES
+    assert not missing, f"session is open but Stop is disabled: {missing}"
+
+    # Every state where the socket is free must allow Start.
+    socket_free = {S.STATUS_PREPARING, S.STATUS_FINISHING}
+    missing_start = socket_free - S.STARTABLE_STATES
+    assert not missing_start, f"socket free but Start is disabled: {missing_start}"
+
+    # Nothing may be both, and nothing may be neither while a car is connected.
+    assert not (S.STARTABLE_STATES & S.STOPPABLE_STATES)
+    for state in session_open | socket_free:
+        assert state in S.STARTABLE_STATES or state in S.STOPPABLE_STATES, (
+            f"{state} has a connected car but offers no button at all"
+        )
 
     print("\nALL BUTTON TESTS PASSED")
     return 0

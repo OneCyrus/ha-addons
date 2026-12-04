@@ -92,25 +92,30 @@ Worth knowing:
 
 ## Buttons appear when the app would show them
 
-The integration follows the same rules as the Enotea app, so the two never
-disagree about what is possible:
+The integration uses the app's own per-state button mapping, so the two never
+disagree:
 
-| Socket state | Start | Stop |
-|---|---|---|
-| `Preparing` | **yes** | — |
-| `Finishing` | **yes** | — |
-| `Charging` | — | **yes** |
-| `Available` | — | — |
-| `SuspendedCHARGER` | — | — |
-| `Offline` / `Unavailable` / `Error` / `Unknown` | — | — |
+| Socket state | App label | Start | Stop |
+|---|---|---|---|
+| `Preparing` | Warte auf Freigabe | **yes** | — |
+| `Finishing` | Beenden | **yes** | — |
+| `Charging` | Lädt | — | **yes** |
+| `SuspendedCAR` | Warte auf Fahrzeug | — | **yes** |
+| `SuspendedCHARGER` | Warte auf Ladegerät | — | **yes** |
+| `Available` | Kein Fahrzeug verbunden | — | — |
 
-Read it by where the car is in its session:
+Read it by whether a session is open:
 
-- **`Preparing`** — plugged in, waiting for the charge to be released. Start.
-- **`Charging`** — energy flowing. Stop.
-- **`Finishing`** — winding down. The socket is free again, so Start works; it
-  means a Stop never leaves you waiting.
-- **`Available`** — nothing plugged in, so the app offers neither.
+- **Session open** — `Charging`, `SuspendedCAR`, `SuspendedCHARGER`. Energy may
+  be flowing, or the car or charger may have paused it, but the session has not
+  ended. The app offers **Stop** ("Ladevorgang beenden"), and so does this.
+- **Socket free** — `Preparing` (car plugged in, waiting for release) and
+  `Finishing` (winding down). The app offers **Start**, and so does this.
+- **Nothing plugged in** — `Available`. Neither button.
+
+The suspended states matter: a paused charge is still a running session. Stopping
+it is exactly what you want when the car has paused itself and you want to end
+the session or release the cable.
 
 If a button is greyed out, that action is genuinely not possible in the current
 state — it is not a fault.
